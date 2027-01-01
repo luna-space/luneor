@@ -77,10 +77,12 @@ luneor budget cases/gto-geo-budget.yaml   # the propellant and the time, line by
 luneor schema design -o design.schema.json   # a kind's JSON Schema, for an editor's checks
 ```
 
-The guide is in [docs/guide/](docs/guide/): [getting started](docs/guide/getting-started.md),
-[designing a transfer](docs/guide/design.md) (the case file key by key, the law flown, the transfer
-solved again, the attitude, about the Moon, how it works and its limits) and
-[sweeps and budgets](docs/guide/sweeps-and-budgets.md).
+The guide is in [docs/guide/](https://github.com/luna-space/luneor/tree/main/docs/guide):
+[getting started](https://github.com/luna-space/luneor/blob/main/docs/guide/getting-started.md),
+[designing a transfer](https://github.com/luna-space/luneor/blob/main/docs/guide/design.md) (the case
+file key by key, the law flown, the transfer solved again, the attitude, about the Moon, how it works
+and its limits) and
+[sweeps and budgets](https://github.com/luna-space/luneor/blob/main/docs/guide/sweeps-and-budgets.md).
 
 ## In a checkout
 
@@ -92,9 +94,11 @@ bash scripts/build_wheel.sh               # the wheel, checked in a fresh venv
 
 ## Licence
 
-luneor is under the [Mozilla Public License 2.0](LICENSE). What it uses, the ephemeris that comes
-with it (JPL's DE432s, as NAIF distributes it) and the public data its example models name are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions:
-[CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+luneor is under the [Mozilla Public License 2.0](https://github.com/luna-space/luneor/blob/main/LICENSE).
+What it uses, the ephemeris that comes with it (JPL's DE432s, as NAIF distributes it) and the public
+data its example models name are in
+[THIRD_PARTY_NOTICES.md](https://github.com/luna-space/luneor/blob/main/THIRD_PARTY_NOTICES.md).
+Contributions: [CONTRIBUTING.md](https://github.com/luna-space/luneor/blob/main/CONTRIBUTING.md).
+Security: [SECURITY.md](https://github.com/luna-space/luneor/blob/main/SECURITY.md).
 
 Copyright Luna Space Ltd.
