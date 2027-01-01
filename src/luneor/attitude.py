@@ -2,7 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The attitude along a designed transfer (lunorbit spec 0029).
+"""The attitude along a designed transfer.
 
 The thrust along the body's +Z on the law, the solar array turning about the body's Y. A case's
 `attitude` section asks for one of two:
@@ -15,14 +15,14 @@ The thrust along the body's +Z on the law, the solar array turning about the bod
 
 With coasts (a thrust fraction below 100 %, a free one, the engine off in eclipses) +Z is held on
 the law wherever the engine is on (the thrust's weight one half or more: where the design's smooth
-switch stands for an engine switching) and free elsewhere, in both options (lunorbit spec 0029
-increment 4 and revision 15): each node's thrust weight is in `attitude.json`, and
-`coast_pointing_rad` is +Z's largest angle from the law on the coasts.
+switch stands for an engine switching) and free elsewhere, in both options: each node's thrust
+weight is in `attitude.json`, and `coast_pointing_rad` is +Z's largest angle from the law on the
+coasts.
 
-A profile point whose law the body cannot follow is answered at once, unsolved (lunorbit spec 0029
-(38)): its solve's stop is "infeasible", its record `refused`, with what the pointing asks
-(`Demand`: the law's turn with the engine on, or the slew from one arc's end to the next one's
-start across a coast) against what the body reaches across its thrust axis.
+A profile point whose law the body cannot follow is answered at once, unsolved: its solve's stop is
+"infeasible", its record `refused`, with what the pointing asks (`Demand`: the law's turn with the
+engine on, or the slew from one arc's end to the next one's start across a coast) against what the
+body reaches across its thrust axis.
 
 The Sun is the low-precision series' at each point's time from the transfer's epoch (lunorbit's
 `sun_at_epoch`). The profile is kept at up to `points` design points evenly spread (all the joint
@@ -48,8 +48,8 @@ import numpy as np
 from luneor import tables
 
 OPTIONS = tables.ATTITUDE_OPTIONS
-#: lunorbit's `thrusting`: the thrust's weight from which +Z is held on the law (spec 0029 (37): one
-#: half, where the engine switches).
+#: lunorbit's `thrusting`: the thrust's weight from which +Z is held on the law (one half, where the
+#: engine switches).
 THRUSTING = 0.5
 
 
@@ -124,12 +124,12 @@ def iteration_row(it) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Demand:
-    """What a revolution's pointing asks of the body (lunorbit spec 0029 (38)): the fastest the
-    law's direction turns from one of the attitude's mesh points holding +Z to the next
-    (`rate_deg_s`), with the engine on between them or across a coast (`coast`: the slew from one
-    arc's end to the next one's start), from `time_min` into the revolution over `duration_min`,
-    against what the body reaches across its thrust axis with two axes at the rate limit
-    (`reach_deg_s`). Beyond that no attitude follows the law."""
+    """What a revolution's pointing asks of the body: the fastest the law's direction turns from one
+    of the attitude's mesh points holding +Z to the next (`rate_deg_s`), with the engine on between
+    them or across a coast (`coast`: the slew from one arc's end to the next one's start), from
+    `time_min` into the revolution over `duration_min`, against what the body reaches across its
+    thrust axis with two axes at the rate limit (`reach_deg_s`). Beyond that no attitude follows the
+    law."""
 
     rate_deg_s: float
     reach_deg_s: float

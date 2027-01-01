@@ -2,8 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The designed transfer solved again in its flight's model by multiple shooting (lunorbit
-spec 0030).
+"""The designed transfer solved again in its flight's model by multiple shooting.
 
 The design is made on averaged dynamics; flying its law (`luneor.flown`) shows what the
 averaging leaves out. Solving it again in the flight's model gives the transfer the full dynamics
@@ -22,17 +21,17 @@ The design is the first guess. The case's `flight` section says where, its `reso
     print(result.summary())
 
 lunorbit's multiple shooting takes the fastest transfer at the model's thrust fraction, the arcs at
-the nodes, a target without ranges and no path constraints; a case asking for more is refused
-before anything is solved. With `eclipses: coast` the engine is off where less than half the Sun's
-disc is seen (lunorbit spec 0041: an exact switch, not the design's smooth one); the
-flight model must have the Earth's shadow (the built-in `j2` has it). The design's thrust fraction
-with eclipses is the share of the time in the light, the shooting's arcs the revolution's: below
-100 % the solve has the engine on less than its design, and arrives later. A start node the
-design chose is free again (the target's must be given), and so is an argument of perigee it took
-as 0° (from a circle every perigee costs the averaged design the same; a real field's do not). A
-real gravity field moves the first guess's arrival off the target (one raise in a 20 x 20 field:
-0.0030 of eccentricity for 0.0016): `stages` approaches the target in steps from where the first
-guess arrives, each solved for the target alone, then the fastest from the last.
+the nodes, a target without ranges and no path constraints; a case asking for more is refused before
+anything is solved. With `eclipses: coast` the engine is off where less than half the Sun's disc is
+seen (an exact switch, not the design's smooth one); the flight model must have the Earth's shadow
+(the built-in `j2` has it). The design's thrust fraction with eclipses is the share of the time in
+the light, the shooting's arcs the revolution's: below 100 % the solve has the engine on less than
+its design, and arrives later. A start node the design chose is free again (the target's must be
+given), and so is an argument of perigee it took as 0° (from a circle every perigee costs the
+averaged design the same; a real field's do not). A real gravity field moves the first guess's
+arrival off the target (one raise in a 20 x 20 field: 0.0030 of eccentricity for 0.0016): `stages`
+approaches the target in steps from where the first guess arrives, each solved for the target alone,
+then the fastest from the last.
 """
 
 from __future__ import annotations

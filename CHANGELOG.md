@@ -3,6 +3,17 @@
 What changed for a user of the package, the command line or the case files. Versions follow semantic versioning; before
 1.0.0 a minor version may change the interface.
 
+## 0.1.4 (2027-01-01)
+
+- On lunorbit 0.89.0.
+- The documentation as a site: the guide, every key of a design, a sweep and a budget and every option of the commands
+  on [their reference pages](docs/reference/README.md), the Python functions on [theirs](docs/api/README.md). Sphinx
+  builds it from the repository (`docs/conf.py`).
+- The guide says which optimiser solves the transfers: [LUNOPT](https://github.com/luna-space/lunopt), which lunorbit
+  has built in.
+- The guide, the errors and the docstrings no longer cite the project's internal documents by number.
+- An attitude is refused wherever the law asks for more than the body reaches: the guide still told of a margin of 1 %.
+
 ## 0.1.3 (2027-01-01)
 
 - On lunorbit 0.88.0, whose catalogue of the public data (`lunorbit.data`) `luneor init` now fetches by: where the

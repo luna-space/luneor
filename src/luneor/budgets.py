@@ -155,9 +155,9 @@ def _burn(mass_kg: float, delta_v_m_s: float, exhaust_km_s: float) -> float:
 
 def hold_drag(case: design.Case, hold: Hold) -> HoldDrag:
     """The drag over the hold, by propagation in the model file: the start's osculating state from
-    its mean elements (lunorbit spec 0028 (28)), coasting for the hold's days, the mean semi-major
-    axis at either end (27); the Δv that restores it by tangential thrust on a near-circular orbit,
-    v Δa / 2a (Gauss's equation for a)."""
+    its mean elements, coasting for the hold's days, the mean semi-major axis at either end; the Δv
+    that restores it by tangential thrust on a near-circular orbit, v Δa / 2a (Gauss's equation for
+    a)."""
     if hold.model is None:
         raise design.DesignError(f"{case.name}: the hold has no model to compute its drag")
     if case.start.e > 0.01:

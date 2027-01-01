@@ -5,7 +5,7 @@
 """The design tool: the fastest many-revolution low-thrust transfer between two orbits.
 
 A transfer is designed on orbit-averaged dynamics (the mean elements over each revolution, J2's
-secular rates) by lunorbit's collocation on its sparse SQP (lunorbit spec 0028 increment 4). The
+secular rates) by lunorbit's collocation and LUNOPT's sparse SQP, which comes with lunorbit. The
 thrust is on throughout and its direction follows the primer vector of five costates given at nodes
 in time, so the answer is both a transfer and the law that flies it. Either orbit may be eccentric.
 
@@ -106,8 +106,7 @@ class Orbit:
 
 @dataclass(frozen=True)
 class Range:
-    """An element's range (lunorbit spec 0028 (58)): its minimum and maximum, either None where
-    open."""
+    """An element's range: its minimum and maximum, either None where open."""
 
     minimum: float | None = None
     maximum: float | None = None
@@ -123,11 +122,11 @@ class Range:
 
 @dataclass(frozen=True)
 class PathConstraints:
-    """Path constraints (lunorbit spec 0028 (82), (83)): each a range held at every
-    point of the collocation's mesh, None where not bounded. On the mean elements, as the averaged
-    state's: the osculating perigee dips below the mean one by the short-period terms (kilometres in
-    LEO), a margin the case states. The mesh is refined until they hold between the points too,
-    within the mesh tolerances (the altitudes and a within the semi-major axis's)."""
+    """Path constraints: each a range held at every point of the collocation's mesh, None where not
+    bounded. On the mean elements, as the averaged state's: the osculating perigee dips below the
+    mean one by the short-period terms (kilometres in LEO), a margin the case states. The mesh is
+    refined until they hold between the points too, within the mesh tolerances (the altitudes and a
+    within the semi-major axis's)."""
 
     perigee_altitude_km: Range | None = None
     apogee_altitude_km: Range | None = None
@@ -162,14 +161,14 @@ class Target:
 
     The node is the target plane's at the start. With `drift` "j2" (the default, where the forces
     have J2) it moves at the target orbit's own J2 rate over the transfer, as a real plane does, so
-    that an arrival later meets the plane where it has gone (lunorbit spec 0028 (39)); "none" keeps
-    it fixed. The argument of perigee is the arrival's: a frozen-eccentricity orbit holds its
-    perigee, J3 balancing J2, which the averaged dynamics do not carry yet.
+    that an arrival later meets the plane where it has gone; "none" keeps it fixed. The argument of
+    perigee is the arrival's: a frozen-eccentricity orbit holds its perigee, J3 balancing J2, which
+    the averaged dynamics do not carry yet.
 
     The semi-major axis, the inclination and the eccentricity may each be free (None) or within a
-    range (None, and its `Range`) in place of a value (lunorbit spec 0028 (58)): the design chooses
-    them. Where a value is needed before the design (the estimates, J2's drift), `aimed` gives the
-    start's, within the range."""
+    range (None, and its `Range`) in place of a value: the design chooses them. Where a value is
+    needed before the design (the estimates, J2's drift), `aimed` gives the start's, within the
+    range."""
 
     a_km: float | None
     inclination_deg: float | None
@@ -241,7 +240,7 @@ class Spacecraft:
         return G0_KM_S2 * self.isp_s
 
 
-#: Where the coasts of a thrust fraction go (lunorbit spec 0028 (30)).
+#: Where the coasts of a thrust fraction go.
 PLACEMENTS = tables.PLACEMENTS
 ECLIPSES = tables.ECLIPSES  # not "off": YAML 1.1 reads it as false
 DEVICES = tables.DEVICES
@@ -256,14 +255,13 @@ class Operations:
     coasts: "nodes" (the default): thrust arcs centred on the orbit's nodes, the coasts at the
         antinodes, where a turn gains least: two arcs a revolution. "effectivity": the coasts where
         the thrust is least effective (the optimal placement; for eccentric orbits: near circular
-        ones it makes the solver ill-conditioned, lunorbit spec 0028 test 30).
-    eclipses: "coast" (the default): the engine off in the Earth's shadow
-        (lunorbit spec 0028 (74) to (78)), the Sun's place at the start's epoch; the thrust fraction
-        is the share of the time in the light. "thrust": the engine thrusts through the shadow.
+        ones it makes the solver ill-conditioned).
+    eclipses: "coast" (the default): the engine off in the Earth's shadow, the Sun's place at the
+        start's epoch; the thrust fraction is the share of the time in the light. "thrust": the
+        engine thrusts through the shadow.
     sun_exclusion_deg: the thrust's line held at least this angle off the Sun's line, towards the
-        Sun or away from it, wherever the engine thrusts (lunorbit spec 0028 (88) to (90), a path
-        constraint over each mesh point's revolution and places inside each interval; 10 deg
-        the usual); 0: none.
+        Sun or away from it, wherever the engine thrusts (a path constraint over each mesh point's
+        revolution and places inside each interval; 10 deg the usual); 0: none.
     """
 
     thrust_fraction: float = 1.0
@@ -308,9 +306,9 @@ class Objective:
     """What the design minimises.
 
     minimise: "time" (the default): the fastest transfer at the operations' thrust fraction, the
-        arrival free. "propellant": the least propellant for a given duration (lunorbit spec 0028
-        (36) to (38)), the thrust fraction free within the operations' bounds, so that the arrival
-        is kept (the replan of a fixed arrival).
+        arrival free. "propellant": the least propellant for a given duration, the thrust fraction
+        free within the operations' bounds, so that the arrival is kept (the replan of a fixed
+        arrival).
     duration_days: the given duration (with "propellant").
     fraction: with "propellant": one per law node ("nodes", the default), free to vary along the
         transfer, or "one" fraction for the whole transfer (an operator's "from now on, 83 %").
@@ -334,10 +332,9 @@ class Objective:
 
 @dataclass(frozen=True)
 class Drag:
-    """Drag in the averaged dynamics (lunorbit spec 0028 (69)): the spacecraft's c_D and area, and
-    an exponential atmosphere rotating with the body (by default the full model's,
-    `models/full.yaml`:
-    6.967e-13 kg/m^3 at 500 km, a scale height of 63.822 km)."""
+    """Drag in the averaged dynamics: the spacecraft's c_D and area, and an exponential atmosphere
+    rotating with the body (by default the full model's, `models/full.yaml`: 6.967e-13 kg/m^3 at 500
+    km, a scale height of 63.822 km)."""
 
     cd: float
     area_m2: float
@@ -348,9 +345,9 @@ class Drag:
 
 @dataclass(frozen=True)
 class Forces:
-    """What the averaged dynamics include besides the central body: J2's secular rates, and
-    averaged numerically (lunorbit spec 0028 (67) to (71)) J3, drag, the Sun and the Moon (their
-    places by lunorbit's low-precision series at the transfer's epoch, `Case.start_epoch`)."""
+    """What the averaged dynamics include besides the central body: J2's secular rates, and averaged
+    numerically J3, drag, the Sun and the Moon (their places by lunorbit's low-precision series at
+    the transfer's epoch, `Case.start_epoch`)."""
 
     j2: bool = True
     j3: bool = False
@@ -373,24 +370,23 @@ class Settings:
         misses by against a flight in a full model (hundreds of metres): a tenth of the target's
         tolerances refined a 139-day transfer to 288 intervals for 15 s of its duration.
     samples: points over a revolution in the averaging; None: 64 with the thrust on throughout, 256
-        with coasts (the switch needs them, lunorbit spec 0028 test 29).
-    switch_width: the coasts' switch, smoothed over this share of its score's spread (lunorbit spec
-    0028
-        (32); the bias falls as its square, test 28).
+        with coasts (the switch needs them).
+    switch_width: the coasts' switch, smoothed over this share of its score's spread (the bias falls
+        as its square).
     threads: 0 uses every core.
-    device: where the collocation's points' partials and curvature are computed: "cpu" (the
-        threads) or "gpu" (a CUDA device: lunorbit's wheel with CUDA, lunorbit spec 0029 increments
-        2 and 5), every transfer but the attitude designed with it with coasts. The KKT system,
-        the line search and the law flown stay on the CPU.
+    device: where the collocation's points' partials and curvature are computed: "cpu" (the threads)
+        or "gpu" (a CUDA device: lunorbit's wheel with CUDA), every transfer but the attitude
+        designed with it with coasts. The KKT system, the line search and the law flown stay on the
+        CPU.
     time_limit_s: each solve's time limit (LUNOPT's `max_seconds`): the solver
     stops
         at the first iteration begun after it and answers with the best point met that meets the
         target, where the last does not or is worse (its stop `time`); None: no limit.
     place_rounds: with a Sun exclusion, the rounds of places added where the thrust's line crosses
-        into it between the places it is held at (lunorbit spec 0028 (92)): it is held first at the
-        law's nodes, and each round adds the worst sixteenth of each interval where it is crossed
-        and solves again from the answer; 0: the nodes alone. (Held at every point from the start,
-        a GTO to GEO at 15 deg stalled infeasible; from the nodes in 8 rounds it converges.)
+        into it between the places it is held at: it is held first at the law's nodes, and each
+        round adds the worst sixteenth of each interval where it is crossed and solves again from
+        the answer; 0: the nodes alone. (Held at every point from the start, a GTO to GEO at 15 deg
+        stalled infeasible; from the nodes in 8 rounds it converges.)
     """
 
     nodes: int = 10
@@ -415,7 +411,7 @@ BUILT_IN_MODEL = tables.BUILT_IN_MODEL
 @dataclass(frozen=True)
 class Resolve:
     """How the design is solved again in its flight's model by multiple shooting
-    (`luneor.resolved`, lunorbit spec 0030).
+    (`luneor.resolved`).
 
     segment_days: the segments' length (their inner boundaries fixed at the first guess's epochs).
     stages: the target approached in that many steps from where the first guess arrives (a real
@@ -471,10 +467,10 @@ class Case:
     #: The transfer's start (TDB): where the Sun and the Moon are; None: the flight's, or 2027.
     epoch: str | None = None
     path: PathConstraints = field(default_factory=PathConstraints)
-    #: The attitude along the transfer (lunorbit spec 0029; `luneor.attitude`); None: none.
+    #: The attitude along the transfer (`luneor.attitude`); None: none.
     attitude: attitude_.Attitude | None = None
-    #: About the Moon, the transfer's frame (the Moon's equator at the start, lunorbit spec 0041
-    #: (7)) as rows in ICRF; None: about the Earth, ICRF's axes.
+    #: About the Moon, the transfer's frame (the Moon's equator at the start) as rows in ICRF; None:
+    #: about the Earth, ICRF's axes.
     frame: tuple[tuple[float, float, float], ...] | None = None
 
     @property
@@ -494,8 +490,8 @@ class Case:
     @property
     def samples(self) -> int:
         """The points over a revolution: the settings', else 64, or 256 with coasts or eclipses (the
-        shadow's edge resolved within 1e-3 of a revolution, lunorbit spec 0028 test 59) or with the
-        Sun's line held off (its constraint the largest alignment over these points)."""
+        shadow's edge resolved within 1e-3 of a revolution) or with the Sun's line held off (its
+        constraint the largest alignment over these points)."""
         if self.settings.samples is not None:
             return self.settings.samples
         o = self.operations
@@ -544,10 +540,10 @@ class Law:
 
 @dataclass(frozen=True)
 class ThrustProfile:
-    """The thrust over a revolution with coasts (lunorbit spec 0028 (30)) or eclipses (74) at the
-    start, the middle and the end of the transfer: the throttle (0 coasting or in the shadow, 1
-    thrusting, smoothed between: the switch times the light) against the argument of latitude (the
-    true longitude on an equatorial orbit), and the arcs counted."""
+    """The thrust over a revolution with coasts or eclipses (74) at the start, the middle and the
+    end of the transfer: the throttle (0 coasting or in the shadow, 1 thrusting, smoothed between:
+    the switch times the light) against the argument of latitude (the true longitude on an
+    equatorial orbit), and the arcs counted."""
 
     t_days: tuple[float, float, float]
     angle: str  # "argument of latitude" or "true longitude"
@@ -653,16 +649,15 @@ class Accuracy:
 
 @dataclass(frozen=True)
 class Iteration:
-    """One iteration of lunorbit's SQP, as it reports it (spec 0028 revision 14): the point's
-    objective (`value` in the case's terms: the duration in days, or the final mass in kg), its
-    infeasibility (the largest constraint's violation over its tolerance: 1 or less is met) and
-    stationarity (relative: 1e-6 or less is optimal); the step from it (its length in the
-    unknowns' scales, `alpha` the share the line search took, 0 on the last row), `taken` (how the
-    filter took the step: "f" for the objective, "h" for the violation, "" none), the KKT system's
-    regularisation, whether the Hessian was evaluated anew; the evaluations so far and the seconds
-    since the solve began; `mode` ("restoration": an iteration of the feasibility restoration,
-    "fallback": of the feasibility fallback, "" otherwise). `solve`: which of the design's
-    solves."""
+    """One iteration of LUNOPT's SQP, as lunorbit reports it: the point's objective (`value` in the
+    case's terms: the duration in days, or the final mass in kg), its infeasibility (the largest
+    constraint's violation over its tolerance: 1 or less is met) and stationarity (relative: 1e-6 or
+    less is optimal); the step from it (its length in the unknowns' scales, `alpha` the share the
+    line search took, 0 on the last row), `taken` (how the filter took the step: "f" for the
+    objective, "h" for the violation, "" none), the KKT system's regularisation, whether the Hessian
+    was evaluated anew; the evaluations so far and the seconds since the solve began; `mode`
+    ("restoration": an iteration of the feasibility restoration, "fallback": of the feasibility
+    fallback, "" otherwise). `solve`: which of the design's solves."""
 
     COLUMNS = (
         "solve",
@@ -739,12 +734,12 @@ class Solve:
 
 @dataclass(frozen=True)
 class Diagnosis:
-    """What holds the last solve back, at its last point (lunorbit's diagnosis, spec 0028 (53)): the
-    families of constraints and unknowns; the constraints violated (the worst first) and priced
-    (the highest first: the prohibitive ones; a price is the objective's change were the
-    constraint's target moved by its tolerance); the unknowns held at a bound, and those whose
-    stationarity fails most; the constraints' Jacobian's rank, the constraints it finds dependent,
-    the unknowns nothing depends on. `text`: lunorbit's account of it, for a log."""
+    """What holds the last solve back, at its last point (lunorbit's diagnosis): the families of
+    constraints and unknowns; the constraints violated (the worst first) and priced (the highest
+    first: the prohibitive ones; a price is the objective's change were the constraint's target
+    moved by its tolerance); the unknowns held at a bound, and those whose stationarity fails most;
+    the constraints' Jacobian's rank, the constraints it finds dependent, the unknowns nothing
+    depends on. `text`: lunorbit's account of it, for a log."""
 
     text: str
     least_squares: bool  # the multipliers the least-squares ones (a solve that stopped)
@@ -1165,9 +1160,9 @@ def _size(section: config.Values, body: Body) -> tuple[float, float]:
 def _target_size(
     section: config.Values, body: Body
 ) -> tuple[float | None, float | None, Range | None, Range | None]:
-    """The target's semi-major axis [km] and eccentricity, each a value, free or a range (lunorbit
-    spec 0028 (58)): `altitude` (a circle unless `eccentricity` is given; a range of altitudes is a
-    range of a), `semi_major_axis` with `eccentricity`, or perigee and apogee altitudes (given)."""
+    """The target's semi-major axis [km] and eccentricity, each a value, free or a range: `altitude`
+    (a circle unless `eccentricity` is given; a range of altitudes is a range of a),
+    `semi_major_axis` with `eccentricity`, or perigee and apogee altitudes (given)."""
     way = section.chosen("size")
     if way == "perigee_altitude":
         a, e = _size(section, body)
@@ -1347,9 +1342,9 @@ def _path(section: config.Values) -> PathConstraints:
 def _element(
     value: float | config.Range | object, offset: float = 0.0
 ) -> tuple[float | None, Range | None]:
-    """A target's element (lunorbit spec 0028 (58)) as read (`free=True, range=True`): its value
-    plus `offset` (a circle's altitude its a), free (None, no range), or a range of `min` and `max`,
-    either open (None, its range)."""
+    """A target's element as read (`free=True, range=True`): its value plus `offset` (a circle's
+    altitude its a), free (None, no range), or a range of `min` and `max`, either open (None, its
+    range)."""
     if value is config.FREE:
         return None, None
     if isinstance(value, config.Range):
@@ -1363,8 +1358,8 @@ def _gpu_refused(
     operations: Operations, objective: Objective, attitude: attitude_.Attitude | None
 ) -> str | None:
     """Why the case cannot be solved on the GPU here, or None. The collocation's points take every
-    transfer on the device (lunorbit spec 0029 increment 5); the attitude designed with the
-    transfer (option joint) takes continuous thrust alone there."""
+    transfer on the device; the attitude designed with the transfer (option joint) takes continuous
+    thrust alone there."""
     if not lunorbit.cuda:
         return (
             "gpu: this lunorbit is built without CUDA (install its wheel with CUDA, "
@@ -1422,10 +1417,9 @@ def flight_of(
 def _about_the_moon(
     top: config.Values, flight: Flight | None, epoch: str | None
 ) -> tuple[Body, tuple[tuple[float, float, float], ...]]:
-    """About the Moon (lunorbit spec 0041 section 3): the Moon's gm, radius, J2 and J3 from the
-    flight's universe (its dynamics about the Moon and their field, GL1800F's), and the transfer's
-    frame, the Moon's equator at the start (`lunorbit.transfer.moon_equator_axes`, from the
-    universe's principal axes)."""
+    """About the Moon: the Moon's gm, radius, J2 and J3 from the flight's universe (its dynamics
+    about the Moon and their field, GL1800F's), and the transfer's frame, the Moon's equator at the
+    start (`lunorbit.transfer.moon_equator_axes`, from the universe's principal axes)."""
     if flight is None or flight.model == BUILT_IN_MODEL or not _is_universe(flight.model):
         raise cases.fail(
             top,
@@ -1438,7 +1432,7 @@ def _about_the_moon(
             top["flight"],
             "axes",
             "about the Moon the transfer's frame is the Moon's equator at the start, the design's "
-            "and the flight's alike (lunorbit spec 0041 (7))",
+            "and the flight's alike",
         )
     from luneor import bodies
 
@@ -1496,17 +1490,17 @@ def averaged_drag(case: Case) -> lunorbit.transfer.AveragedDrag | None:
 
 def averaged_bodies(case: Case) -> lunorbit.transfer.AveragedBodies | None:
     """The case's Sun and Moon as lunorbit's averaged model takes them (about the Moon the Sun and
-    the Earth, in the Moon's equator at the start, `Case.frame`): at the transfer's epoch, in
-    ICRF's axes (the transfer's frame, the equator at the start, is 0.15 deg from them in 2027:
-    within the series' accuracy, lunorbit spec 0028 test 55); with the engine off in eclipses, the
-    Sun's place even without their pull; with the attitude, the epoch for the Sun's direction
-    (neither pulls unless the forces say so: the rates the same)."""
+    the Earth, in the Moon's equator at the start, `Case.frame`): at the transfer's epoch, in ICRF's
+    axes (the transfer's frame, the equator at the start, is 0.15 deg from them in 2027: within the
+    series' accuracy); with the engine off in eclipses, the Sun's place even without their pull;
+    with the attitude, the epoch for the Sun's direction (neither pulls unless the forces say so:
+    the rates the same)."""
     f = case.forces
     o = case.operations
     epoch = lunorbit.Epoch(case.start_epoch)
     if case.about_moon:
-        # Lunorbit spec 0041 (5) to (7): the Sun and the Earth about the Moon by the series, turned
-        # into the transfer's frame, the Moon's equator at the start (the Earth's gm lunorbit's).
+        # The Sun and the Earth about the Moon by the series, turned into the transfer's frame, the
+        # Moon's equator at the start (the Earth's gm lunorbit's).
         return lunorbit.transfer.AveragedBodies(
             epoch, sun=f.sun, earth=f.earth, center="moon", frame=np.asarray(case.frame)
         )
@@ -1517,9 +1511,9 @@ def averaged_bodies(case: Case) -> lunorbit.transfer.AveragedBodies | None:
 
 def setup_of(case: Case) -> lunorbit.transfer.TransferSetup:
     """The case as lunorbit's transfer setup: the averaged model, the start's averaged state, the
-    target. A free start node (the target's given): the start given by its elements, its node free
-    (lunorbit spec 0028 (56)), x0 at node 0 the first guess's start, which lunorbit turns onto the
-    target's plane; the solve finds the node."""
+    target. A free start node (the target's given): the start given by its elements, its node free,
+    x0 at node 0 the first guess's start, which lunorbit turns onto the target's plane; the solve
+    finds the node."""
     body, sc = case.body, case.spacecraft
     model = lunorbit.transfer.AveragedModel(
         mu=body.mu_km3_s2,
@@ -1617,15 +1611,15 @@ def setup_of(case: Case) -> lunorbit.transfer.TransferSetup:
 
 
 def gauge(case: Case) -> float:
-    """The costate of ln p of lunorbit's first guess (its spec 0028 (13)): -1 where the target's
-    semi-major axis (as aimed) is below the start's, a spiral down, else +1."""
+    """The costate of ln p of lunorbit's first guess: -1 where the target's semi-major axis (as
+    aimed) is below the start's, a spiral down, else +1."""
     return -1.0 if case.target.aimed(case.start)[0] < case.start.a_km else 1.0
 
 
 def path_constraints(case: Case) -> list[lunorbit.transfer.PathConstraint]:
-    """The case's path constraints as lunorbit's (spec 0028 (82)), in `PathConstraints.bounded`'s
-    order: the altitudes as radii (the body's equatorial radius added), the inclination in
-    radians; then the Sun's line held off (`operations.sun_exclusion`, spec 0028 (88) to (90))."""
+    """The case's path constraints as lunorbit's, in `PathConstraints.bounded`'s order: the
+    altitudes as radii (the body's equatorial radius added), the inclination in radians; then the
+    Sun's line held off (`operations.sun_exclusion`)."""
     out: list[lunorbit.transfer.PathConstraint] = []
     functions = {key: function for key, _, function in PathConstraints.KEYS}
     for key, r in case.path.bounded():
@@ -1676,13 +1670,12 @@ def _sun_places(
     return (
         f"The Sun exclusion held at {len(places)} places: the law's {nodes} nodes and "
         f"{len(places) - nodes} added in {t.place_rounds} rounds where the thrust's line crossed "
-        "into it between them (lunorbit spec 0028 (92))."
+        "into it between them."
     )
 
 
 def _path_excursions(case: Case, excursions) -> tuple[tuple[str, float], ...]:
-    """lunorbit's excursions between the points (spec 0028 (83)) by the case's keys, in its units
-    (km; e; deg)."""
+    """lunorbit's excursions between the points by the case's keys, in its units (km; e; deg)."""
     keys = [key for key, _ in case.path.bounded()]
     if case.operations.excluding:
         keys.append("sun_exclusion")
@@ -1710,9 +1703,9 @@ def _path_held(case: Case, excursions: tuple[tuple[str, float], ...]) -> bool:
 
 
 def target_drift(case: Case) -> tuple[float, float]:
-    """The target's node and argument of perigee rates [rad/s]: the node's own J2 rate (lunorbit
-    spec 0028 (39)) where it drifts, the forces have J2 and the node is given; the perigee's zero
-    (the arrival's, see `Target`)."""
+    """The target's node and argument of perigee rates [rad/s]: the node's own J2 rate where it
+    drifts, the forces have J2 and the node is given; the perigee's zero (the arrival's, see
+    `Target`)."""
     t = case.target
     if t.drift == "none" or not case.forces.j2:
         return 0.0, 0.0
@@ -1737,8 +1730,8 @@ def _edelbaum_m_s(case: Case) -> float:
 
 
 def expected_delta_v_m_s(case: Case) -> float:
-    """The Δv the first guess expects (lunorbit spec 0028 (26)): Edelbaum's between circles of the
-    two semi-major axes, with the eccentricity's change at about 0.65 v Δe."""
+    """The Δv the first guess expects: Edelbaum's between circles of the two semi-major axes, with
+    the eccentricity's change at about 0.65 v Δe."""
     a, e, _ = case.target.aimed(case.start)
     mean_speed = math.sqrt(case.body.mu_km3_s2 / (0.5 * (case.start.a_km + a)))
     eccentricity = 0.65 * mean_speed * abs(e - case.start.e) * 1e3
@@ -1746,8 +1739,8 @@ def expected_delta_v_m_s(case: Case) -> float:
 
 
 def light_share(case: Case) -> float:
-    """The start's share of each revolution in the light where the engine is off in eclipses
-    (lunorbit spec 0028 (77): the thrust on throughout, floored at a quarter); 1 otherwise."""
+    """The start's share of each revolution in the light where the engine is off in eclipses (the
+    thrust on throughout, floored at a quarter); 1 otherwise."""
     if not case.operations.shadowed:
         return 1.0
     setup = setup_of(case)
@@ -1826,23 +1819,23 @@ def _settled(case: Case) -> tuple[Case, tuple[str, ...]]:
         notes.append(
             f"The engine is {seed / 2.0:.2%} of the Moon's gravity at the start's apolune: "
             f"switched on there it leaves the orbit an eccentricity of about {seed:.3f} that the "
-            "averaged design does not hold, and on an inclined orbit the Earth's pull grows it "
-            "(lunorbit spec 0041 section 3.4). Fly the law and solve it again in the full dynamics "
-            "(flight.resolve), or start the spiral lower."
+            "averaged design does not hold, and on an inclined orbit the Earth's pull grows it. "
+            "Fly the law and solve it again in the full dynamics (flight.resolve), or start the "
+            "spiral lower."
         )
     return case, tuple(notes)
 
 
 #: Above this switch-on eccentricity (2 F / (m g) at the start's apolune) a design about the Moon
-#: notes that its law flown leaves it (lunorbit spec 0041 section 3.4: at 0.0031, from 5000 km at
-#: 0.3 mm/s^2, the flight ends with a mean e of 0.007 and the re-solve converges; at 0.0078, from
-#: 8000 km, with 0.025; at 0.028, from 15000 km, with 0.15).
+#: notes that its law flown leaves it (at 0.0031, from 5000 km at 0.3 mm/s^2, the flight ends with
+#: a mean e of 0.007 and the re-solve converges; at 0.0078, from 8000 km, with 0.025; at 0.028,
+#: from 15000 km, with 0.15).
 SWITCH_ON_LIMIT = 5e-3
 
 
 def switch_on_eccentricity(case: Case) -> float:
     """2 F / (m g) at the start's apolune: the eccentricity the engine leaves an orbit when it
-    switches on there, which the averaged design does not hold (lunorbit spec 0041 section 3.4)."""
+    switches on there, which the averaged design does not hold."""
     o, sc = case.start, case.spacecraft
     r = o.a_km * (1.0 + o.e)
     gravity = case.body.mu_km3_s2 / (r * r)  # km/s^2
@@ -1881,10 +1874,9 @@ def _without_the_sun(
     log: Log,
     stage: str,
 ) -> dict:
-    """The design without the Sun's line held off, as the first guess of the design with it
-    (lunorbit spec 0028 test 73: from a cold start its rows stall on a GTO, where the law's
-    near-radial stretch has to turn around the Sun's line). A free start node found here is where
-    the next solve starts."""
+    """The design without the Sun's line held off, as the first guess of the design with it (from a
+    cold start its rows stall on a GTO, where the law's near-radial stretch has to turn around the
+    Sun's line). A free start node found here is where the next solve starts."""
     s = case.settings
     setup.path = [c for c in path_constraints(case) if c.function != "sun_angle"]
     if progress is not None:
@@ -2057,8 +2049,7 @@ def _solve(
         notes = (
             *notes,
             "The thrust's line could not be held off the Sun's line: a law of more nodes "
-            "(settings.nodes) can turn around it (a GTO's near-radial stretch needs about ten; "
-            "lunorbit spec 0028 test 73).",
+            "(settings.nodes) can turn around it (a GTO's near-radial stretch needs about ten).",
         )
     history = _history(solved, t)
     law = Law(
@@ -2097,10 +2088,9 @@ def _solve(
 def _attitude(
     case: Case, setup, t, intervals: int, progress, log: Log, stage: str, misses, excursions
 ):
-    """The case's attitude (lunorbit spec 0029): the profile on the designed transfer, or the
-    transfer and the attitude designed together on the final mesh (which then replaces the
-    transfer). Returns the transfer, the profile, the law flown's misses and the path's
-    excursions."""
+    """The case's attitude: the profile on the designed transfer, or the transfer and the attitude
+    designed together on the final mesh (which then replaces the transfer). Returns the transfer,
+    the profile, the law flown's misses and the path's excursions."""
     a = case.attitude
     if progress is not None:
         count = len(attitude_.kept(int(t.states.shape[0]), a.points))

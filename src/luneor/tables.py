@@ -3,13 +3,12 @@
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
 """The case files' tables: every kind's keys, their types, units, defaults and limits, declared once
-(lunorbit's spec 0032 section 8.4, `lunorbit.config`). The readers (`design.case_of` and the others)
-read a case file through them: lunorbit's parser, block style only, every error found at once and
-located by line and column, a misspelt key refused with "did you mean". Their checks across keys
-(the apogee above the perigee, a duration with the least propellant only) follow the read. A form
-for a design case can be made from the design table (`form` annotations: the labels, help, what an
-empty field means, the sections' titles), and `luneor schema KIND` writes a kind's JSON Schema for
-editors.
+(`lunorbit.config`). The readers (`design.case_of` and the others) read a case file through them:
+lunorbit's parser, block style only, every error found at once and located by line and column, a
+misspelt key refused with "did you mean". Their checks across keys (the apogee above the perigee, a
+duration with the least propellant only) follow the read. A form for a design case can be made from
+the design table (`form` annotations: the labels, help, what an empty field means, the sections'
+titles), and `luneor schema KIND` writes a kind's JSON Schema for editors.
 
 The values are in the units the readers want (a quantity read into its field's unit by lunorbit's
 unit grammar, a percentage a fraction). Defaults are the dataclasses'.
@@ -911,8 +910,7 @@ DESIGN_CASE = c.Table(
             ["earth", "moon"],
             "The body the transfer is about. About the Moon its gm, radius, J2 and J3 are the "
             "flight universe's (`flight.model`, a universe with dynamics about the Moon and its "
-            "field), the transfer's frame the Moon's equator at the start (lunorbit spec 0041 "
-            "section 3).",
+            "field), the transfer's frame the Moon's equator at the start.",
             default="earth",
             form={
                 "label": "About",

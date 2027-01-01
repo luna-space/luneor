@@ -8,9 +8,9 @@
 #   bash scripts/check.sh
 #
 # It keeps .venv in step with pyproject.toml (rebuilt when that changes), then checks the licence
-# notices, runs ruff and the tests. Needs uv. lunorbit comes from the package index uv uses; where
-# LUNORBIT_WHEEL names a wheel file, that one is installed instead. LUNEOR_CORES caps the cores the
-# tests' runs take together.
+# notices, runs ruff, builds the documentation site (where .venv-docs exists) and runs the tests.
+# Needs uv. lunorbit comes from the package index uv uses; where LUNORBIT_WHEEL names a wheel file,
+# that one is installed instead. LUNEOR_CORES caps the cores the tests' runs take together.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,6 +33,17 @@ python3 scripts/check_notices.py
 step "ruff"
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
+
+# The documentation site (Read the Docs' build, docs/conf.py) into build/site, every warning an error;
+# with the tools of docs/requirements.txt in .venv-docs (Python 3.12), skipped without them.
+step "the documentation site (Sphinx)"
+if [[ -x .venv-docs/bin/sphinx-build ]]; then
+    rm -rf build/site
+    PYTHONPATH=$(echo .venv/lib/python3.*/site-packages) PYTHONDONTWRITEBYTECODE=1 \
+        .venv-docs/bin/sphinx-build -W --keep-going -q -b html docs build/site
+else
+    echo "skipped: no .venv-docs"
+fi
 
 step "pytest"
 # Side by side (pytest-xdist), a test file a worker so that a file's shared fixtures are made once:

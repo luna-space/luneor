@@ -13,12 +13,12 @@ the full model of lunorbit's orbit determination) shows what the averaging leave
     result = flown.fly(transfer)
     print(result.summary())
 
-The start's osculating state is the one whose mean elements are the case's start; the mean
-elements are averages of the osculating elements over a revolution either side, computed by
-propagation, and the osculating state comes from them by a fixed-point iteration (lunorbit spec 0028
-(27) and (28)). Any eccentricity and inclination. The law is flown with thrust on throughout, its
-direction from the osculating state, in the axes of the Earth's equator at the start (spec 0028
-(16), (18)); the flight's mean elements at each revolution are compared with the design (29).
+The start's osculating state is the one whose mean elements are the case's start; the mean elements
+are averages of the osculating elements over a revolution either side, computed by propagation, and
+the osculating state comes from them by a fixed-point iteration. Any eccentricity and inclination.
+The law is flown with thrust on throughout, its direction from the osculating state, in the axes of
+the Earth's equator at the start; the flight's mean elements at each revolution are compared with
+the design (29).
 
 The orbit reached is the mean of the orbit coasting after the thrust stops. Besides what the
 averaged dynamics leave out, it carries the thrust's own short-period terms at the point where it
@@ -290,8 +290,8 @@ def model_of(
 ) -> lunorbit.model.Model:
     """The model of a flight of `days` from t0: J2 built in (with the engine off in eclipses, the
     Earth's shadow too: DE432s's Sun, a radiation pressure term of negligible area with the Earth
-    its occulter, lunorbit spec 0028 (76)), or the model file with its span over the flight and the
-    spacecraft's mass at the start, and `adjust` applied to its description before it is built."""
+    its occulter), or the model file with its span over the flight and the spacecraft's mass at the
+    start, and `adjust` applied to its description before it is built."""
     body = case.body
     if flight.model == design.BUILT_IN_MODEL:
         earth = lunorbit.model.Body(
@@ -407,7 +407,7 @@ def _in_universe(
     equators = [a.name for a in universe.axes if a.type == "equator" and a.body == centre]
     wanted = flight.axes or (equators[0] if equators else None)
     if case.frame is not None and flight.axes is None:
-        # About the Moon (lunorbit spec 0041 (7)): the design's frame, its equator at the start.
+        # About the Moon: the design's frame, its equator at the start.
         axes = np.asarray(case.frame)
         frame = "the Moon's equator at the start (its principal axes' pole)"
     elif wanted is None:
@@ -451,7 +451,7 @@ def setting(
 
 def _arrival(case: design.Case, duration_s: float) -> design.Target:
     """The target as it is at the arrival: its node and argument of perigee moved by their drift
-    over the transfer (lunorbit spec 0028 (39))."""
+    over the transfer."""
     t = case.target
     node_rate, perigee_rate = design.target_drift(case)
     return dataclasses.replace(
@@ -471,11 +471,11 @@ def _icrf(axes: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 def own_switch(case: design.Case, transfer: design.Transfer) -> bool:
-    """Whether the law is flown with the engine's own switch (lunorbit's `switch='engine'`, its
-    spec 0041): where the design coasts in the shadow alone (`eclipses: coast`, the engine on
-    otherwise throughout, one fraction), so that the flight's mass is the engine's. With a fraction
-    below 100 % the design's fraction is the share of the time in the light and the engine's arcs
-    the revolution's: such a law is flown by the design's switch, its mass the design's."""
+    """Whether the law is flown with the engine's own switch (lunorbit's `switch='engine'`): where
+    the design coasts in the shadow alone (`eclipses: coast`, the engine on otherwise throughout,
+    one fraction), so that the flight's mass is the engine's. With a fraction below 100 % the
+    design's fraction is the share of the time in the light and the engine's arcs the revolution's:
+    such a law is flown by the design's switch, its mass the design's."""
     o = case.operations
     return o.shadowed and o.thrust_fraction >= 1.0 and len(transfer.fractions) == 0
 

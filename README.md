@@ -8,7 +8,8 @@ command line on lunorbit, Luna Space's flight dynamics library, which holds the 
 - **The design.** The transfer between two orbits, circular or eccentric, about the Earth or the
   Moon, at the least time or at the least propellant for a given time: its duration, Δv and
   propellant, the orbit's evolution and the thrust law that flies it. Averaged dynamics (J2, J3,
-  drag, the Sun and the Moon), collocation, lunorbit's sparse SQP with exact derivatives.
+  drag, the Sun and the Moon), collocation with exact derivatives, solved by
+  [LUNOPT](https://github.com/luna-space/lunopt)'s sparse SQP.
 - **Operations in the design.** The thrust on for a share of each revolution, the engine off in
   eclipses, the thrust's line kept off the Sun's, path constraints on the orbit along the way, a
   target plane that drifts with J2, ends that are given, free or in a range.

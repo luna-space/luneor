@@ -221,7 +221,7 @@ def _orbit_text(a_km, e, i_deg, node_deg, argp_deg, radius_km) -> str:
 
 
 def _span(value, span, unit: str, digits: str) -> str:
-    """An element of the target: its value, its range, or free (lunorbit spec 0028 (58))."""
+    """An element of the target: its value, its range, or free."""
     if value is not None:
         return f"{value:{digits}}{unit}"
     if span is None:
@@ -505,10 +505,10 @@ def _resolved_section(r: Resolved, t: Transfer) -> str:
     )
     return (
         "<h2>Solved again in the full dynamics</h2>"
-        "<p>The design as the first guess of a multiple shooting in the flight's model (lunorbit "
-        "spec 0030): the law's nodes, the duration and each segment end's state the unknowns, the "
-        "segments flown by the integrator with the thrust's arcs exact, the target met by the "
-        "arrival's coasting mean.</p>"
+        "<p>The design as the first guess of a multiple shooting in the flight's model: the law's "
+        "nodes, the duration and each segment end's state the unknowns, the segments flown by the "
+        "integrator with the thrust's arcs exact, the target met by the arrival's coasting "
+        "mean.</p>"
         f"{fields(rows)}"
         "<div class='scroll'><table><tr><th>node</th><th>days</th><th>turn from the design [°]</th>"
         f"</tr>{node_rows}</table></div>"
@@ -666,7 +666,7 @@ def design_report(
         )
         + "; the numbers: <a href='transfer.json'>transfer.json</a>.</p>"
         f"<footer>luneor {luneor.__version__}, lunorbit {lunorbit.__version__}. Averaged "
-        "dynamics, Hermite–Simpson collocation, lunorbit's sparse SQP (spec 0028).</footer>"
+        "dynamics, Hermite–Simpson collocation, LUNOPT's sparse SQP.</footer>"
     )
     # The ends are the design's own: a target's element may be free or a range, with no value.
     kind = (
