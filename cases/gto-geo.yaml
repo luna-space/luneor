@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+# GTO to GEO: an all-electric geostationary satellite raising itself from the launcher's transfer
+# orbit (250 x 35786 km at 6 degrees, the apogee on the equator) to the geostationary orbit; 1000 kg,
+# 300 mN at 1600 s (two Hall thrusters). The fastest transfer on J2, the engine off in the Earth's
+# shadow; its law flown on J2, the shadow from the ephemeris in data/ (DE432s, which comes with the
+# package). `model: ../models/full.yaml` flies it in the full model, whose other public data
+# `luneor init` fetches (in a checkout, `python3 scripts/fetch_data.py`).
+kind: design
+name: GTO to GEO
+start:
+  perigee_altitude: 250 km
+  apogee_altitude: 35786 km
+  inclination: 6 deg
+  argument_of_perigee: 178 deg
+target:
+  semi_major_axis: 42164.137 km
+  inclination: 0 deg
+spacecraft:
+  mass: 1000 kg
+  thrust: 300 mN
+  specific_impulse: 1600 s
+forces:
+  j2: true
+flight:
+  model: j2
+  epoch: 2027-01-01T00:00:00 TDB
+  true_longitude: 0 deg

@@ -1,0 +1,15 @@
+.venv/
+build/
+dist/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+# A workspace's own files: the models' public data that is fetched (scripts/fetch_data.py) and the
+# results. The ephemeris the example case needs is in the repository (THIRD_PARTY_NOTICES.md).
+/data/*
+!/data/de432s.bsp
+/results
+# The example workspace inside the package: scripts/build_wheel.sh copies cases/, models/ and the
+# repository's data/ there.
+src/luneor/workspace/

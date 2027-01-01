@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+# GTO to GEO over the engine: the thrust and the specific impulse, the design of cases/gto-geo.yaml
+# at each point.
+kind: sweep
+name: GTO to GEO over thrust and specific impulse
+design: gto-geo.yaml
+variables:
+  - key: spacecraft.thrust
+    from: 200 mN
+    to: 400 mN
+    count: 5
+  - key: spacecraft.specific_impulse
+    values:
+      - 1400 s
+      - 1600 s
+      - 1800 s

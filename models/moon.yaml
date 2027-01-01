@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+# A universe of lunorbit's for a design about the Moon (a case with `body: moon`): the Moon's gravity
+# field to degree 50 (GL1800F, in DE440's principal axes), the Earth's and the Sun's pull, and the
+# Sun's radiation pressure with the shadows of the Moon and the Earth. The design takes the Moon's
+# gm, radius, J2 and J3 from here, and its frame, the Moon's equator at the start, from the
+# orientation file. The data files are public: `luneor init`, or `python3 scripts/fetch_data.py` in
+# a checkout, puts them into data/ (not in git).
+#
+# The spacecraft's area and reflectivity are placeholders: set your own. Its mass is the case's.
+schema_version: 1
+kind: universe
+name: moon
+constants:
+  - ../data/gm_de440.tpc
+  - ../data/pck00011.tpc
+  - ../data/moon_de440_250416.tf
+ephemerides:
+  - ../data/de440s.bsp
+orientations:
+  - ../data/moon_pa_de440_200625.bpc
+bodies:
+  - name: Earth
+    shape:
+      equatorial_radius: 6378.1366 km
+      flattening: 0.0033528
+  - name: Moon
+    shape:
+      equatorial_radius: 1737.4 km
+  - name: Sun
+    shape:
+      equatorial_radius: 695700 km
+spacecraft:
+  - name: spacecraft
+dynamics:
+  - name: moon
+    center: Moon
+    forces:
+      - type: point_mass
+        body: Moon
+      - type: spherical_harmonics
+        body: Moon
+        field: ../data/gl1800f_200_sha.tab
+        degree: 50
+        order: 50
+        model: pa
+      - type: third_body
+        body: Earth
+      - type: third_body
+        body: Sun
+      - type: solar_radiation_pressure
+        body: Sun
+        area: 10 m^2
+        cr: 1.3
+        occulters:
+          - Earth
+          - Moon

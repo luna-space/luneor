@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+# not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "luneor"
+dynamic = ["version"]
+description = "luneor: low-thrust transfers of many revolutions (electric orbit raising) designed, flown and budgeted, on lunorbit"
+readme = "README.md"
+license = "MPL-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Luna Space Ltd.", email = "info@lunaspace.eu" }]
+# lunorbit's wheel is for CPython 3.12 and later on Linux x86_64 (one file, on Python's stable ABI).
+requires-python = ">=3.12"
+dependencies = ["lunorbit==0.86.0", "numpy>=2", "pyyaml>=6.0.3", "plotly>=7.1"]
+keywords = ["astrodynamics", "low thrust", "electric propulsion", "orbit raising", "trajectory optimisation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "pytest-xdist==3.9.0", "ruff==0.17.5"]
+
+[project.urls]
+Homepage = "https://github.com/luna-space/luneor"
+Source = "https://github.com/luna-space/luneor"
+Changelog = "https://github.com/luna-space/luneor/blob/main/CHANGELOG.md"
+
+[project.scripts]
+luneor = "luneor.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "luneor.__version__" }
+
+# The example workspace (the repository's cases/ and models/) is put into the package by
+# scripts/build_wheel.sh before it builds the wheel: `luneor init` copies it out.
+[tool.setuptools.package-data]
+luneor = ["py.typed", "workspace/**/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "N", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+# The propellant budget of the GTO to GEO transfer (cases/gto-geo.yaml). Every margin is the
+# analyst's to set: none is assumed. These follow ESA's margin philosophy for science assessment
+# studies (SRE-PA/2011.097, issue 1 revision 3, 2012): 5 % on a calculated manoeuvre's delta v, an
+# extra 5 % of delta v for navigation with electric propulsion, 2 % of the propellant as residual.
+# The navigation line is the analyst's figure for what the dispersions add; the tank is
+# illustrative.
+kind: budget
+name: GTO to GEO, the propellant budget
+design: gto-geo.yaml
+transfer:
+  margin: 5 %
+navigation:
+  of_transfer: 5 %
+lines:
+  - name: Station acquisition
+    delta_v: 10 m/s
+    margin: 5 %
+margins:
+  residual: 2 %
+tank:
+  capacity: 150 kg
