@@ -18,10 +18,19 @@ has no fixed hash; its predictions reach about a year ahead.
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+VENV = ROOT / ".venv"
+if importlib.util.find_spec("lunorbit") is None:
+    # A Python without lunorbit (the system's): the checkout's own, which the gate makes.
+    python = VENV / "bin" / "python"
+    if Path(sys.prefix) == VENV or not python.is_file():
+        sys.exit("error: lunorbit is not installed; `bash scripts/check.sh` makes .venv with it")
+    os.execv(python, [str(python), *sys.argv])  # noqa: S606
 sys.path.insert(0, str(ROOT / "src"))
 
 from luneor import data  # noqa: E402

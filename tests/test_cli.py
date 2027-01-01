@@ -4,6 +4,11 @@
 # https://mozilla.org/MPL/2.0/.
 """The command line: the versions, and case files checked."""
 
+import re
+import subprocess
+import sys
+from pathlib import Path
+
 import lunorbit
 import pytest
 
@@ -56,7 +61,8 @@ def test_init_makes_a_workspace(tmp_path, capsys):
     assert (space / "models" / "full.yaml").is_file()
     assert (space / "results").is_dir()
     assert [f.name for f in (space / "data").iterdir()] == list(data.SHIPPED)
-    assert data.sha256(space / "data" / "de432s.bsp") == data.sha256(data.CHECKOUT / "de432s.bsp")
+    copied, own = (folder / "de432s.bsp" for folder in (space / "data", data.CHECKOUT))
+    assert copied.read_bytes() == own.read_bytes()
     assert "luneor design" in capsys.readouterr().out
     # The cases of the workspace read as the repository's do.
     assert main(["check", str(space / "cases" / "gto-geo-sweep.yaml")]) == 0
@@ -64,43 +70,52 @@ def test_init_makes_a_workspace(tmp_path, capsys):
     assert data.copy_shipped(space / "data") == []
 
 
+def _catalogue(monkeypatch, answers):
+    """lunorbit.data's `fetch` with a download that `answers( name )` gives, a file's bytes or an
+    OSError, without the checksums; the calls' names and ages."""
+    import lunorbit
+
+    from luneor import data
+
+    calls = []
+
+    def fetch(directory, sets, *, names, max_age, progress):
+        (name,) = names
+        calls.append((name, max_age))
+        target = directory / name
+        if target.is_file() and max_age > 0:
+            progress(None, "present")
+            return
+        given = answers(name)
+        if isinstance(given, OSError):
+            raise lunorbit.Error(f"{name}: not fetched from https://example.invalid: {given}")
+        target.write_bytes(given)
+        progress(None, "fetched")
+
+    monkeypatch.setattr(data.public, "fetch", fetch)
+    return calls
+
+
 def test_init_goes_on_where_a_publisher_does_not_answer(tmp_path, capsys, monkeypatch):
     """The workspace is made and the other files fetched; what could not be is named."""
     from luneor import data
 
-    def download(url, target, first=None):
-        if "iers" in url:
-            raise OSError("no answer")
-        target.write_bytes(b"")
+    def answers(name):
+        return OSError("no answer") if name.startswith(("tab5", "finals")) else b""
 
-    monkeypatch.setattr(data, "download", download)
-    monkeypatch.setattr(data, "fetch_fixed", fetched := _fetched(data, download))
+    calls = _catalogue(monkeypatch, answers)
     space = tmp_path / "space"
     assert main(["init", str(space)]) == 0
     printed = capsys.readouterr()
-    assert "tab5.2a.txt: not fetched (no answer)" in printed.out
-    assert "EIGEN-5C.gfc: downloaded" in printed.out
-    assert f"{data.EOP[0]}: not fetched (no answer)" in printed.out
+    assert "tab5.2a.txt: not fetched from https://example.invalid: no answer" in printed.out
+    assert "EIGEN-5C.gfc: fetched" in printed.out
+    assert "de432s.bsp: present" in printed.out  # the package's copy
     assert "not fetched: tab5.2a.txt, tab5.2b.txt, tab5.2d.txt, finals2000A.all." in printed.err
-    assert fetched.names[0] == "de432s.bsp"  # present already: the package's copy
+    assert [name for name, _ in calls] == [f.name for f in data.FILES]
     assert (space / "cases" / "gto-geo.yaml").is_file()
     # Without a list for the failures the first one is raised.
-    with pytest.raises(OSError, match="no answer"):
+    with pytest.raises(RuntimeError, match="no answer"):
         list(data.fetch(space / "data"))
-
-
-def _fetched(data, download):
-    """`data.fetch_fixed` without the checksums of what a test's download writes."""
-
-    def fetch_fixed(into, name, url, expected, local=None):
-        fetch_fixed.names.append(name)
-        if (into / name).is_file():
-            return "present"
-        download(url, into / name)
-        return f"downloaded from {url}"
-
-    fetch_fixed.names = []
-    return fetch_fixed
 
 
 def test_the_data_directory(tmp_path, monkeypatch):
@@ -122,45 +137,53 @@ def test_the_data_directory(tmp_path, monkeypatch):
     monkeypatch.delenv(data.ENVIRONMENT)
 
 
-def test_the_data_fetched(tmp_path, monkeypatch):
-    import hashlib
-
+def test_the_script_without_the_engine():
+    """A Python without lunorbit (the one .venv is made of) goes on as the checkout's own."""
     from luneor import data
 
-    # A fixed file from a local directory by its hash, the EOP file by a download; then both
-    # present.
-    local = tmp_path / "local"
-    local.mkdir()
-    (local / "table.txt").write_text("a table\n")
-    digest = hashlib.sha256(b"a table\n").hexdigest()
-    monkeypatch.setattr(data, "FIXED", [("table.txt", "https://example.invalid/table.txt", digest)])
-    downloads = []
-
-    def download(url, target, first=None):
-        downloads.append(url)
-        target.write_text("eop\n")
-
-    monkeypatch.setattr(data, "download", download)
-    into = tmp_path / "space" / "data"
-    lines = list(data.fetch(into, local=local))
-    assert lines[0] == f"table.txt: copied from {local}"
-    assert (into / "table.txt").read_text() == "a table\n"
-    assert downloads == [data.EOP[1]]
-    again = list(data.fetch(into))
-    assert again == ["table.txt: present", f"{data.EOP[0]}: present (0.0 days old)"]
-    # A file that is the first bytes of its URL's is asked for and checked as those.
-    asked = []
-    monkeypatch.setattr(
-        data, "download", lambda url, target, first: (asked.append(first), target.write_text("a t"))
+    root = data.examples()
+    base = Path(sys.base_prefix) / "bin" / f"python3.{sys.version_info.minor}"
+    if not (root / ".venv" / "bin" / "python").is_file() or not base.is_file():
+        pytest.skip("no .venv in the checkout, or no Python beside it")
+    done = subprocess.run(  # noqa: S603
+        [str(base), str(root / "scripts" / "fetch_data.py"), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    digest_of_three = hashlib.sha256(b"a t").hexdigest()
-    monkeypatch.setattr(data, "FIXED", [("head.txt", "https://example.invalid/h", digest_of_three)])
-    monkeypatch.setattr(data, "FIRST_BYTES", {"head.txt": 3})
-    assert next(iter(data.fetch(into))).startswith("head.txt: downloaded")
-    assert asked == [3]
-    monkeypatch.setattr(data, "download", download)
-    # A file whose hash is not the expected one is not kept.
-    monkeypatch.setattr(data, "FIXED", [("other.txt", "https://example.invalid/other.txt", digest)])
-    with pytest.raises(RuntimeError, match="SHA-256"):
-        list(data.fetch(into))
-    assert not (into / "other.txt").exists()
+    assert done.returncode == 0, done.stderr
+    assert "--refresh" in done.stdout
+
+
+def test_the_models_files():
+    """What the models name is in the list (models/*.yaml)."""
+    from luneor import data
+
+    names = {f.name for f in data.FILES}
+    assert set(data.SHIPPED) < names
+    for model in sorted((data.examples() / "models").glob("*.yaml")):
+        named = set(re.findall(r"data/([\w.-]+)", model.read_text()))
+        assert named <= names, model.name
+
+
+def test_the_data_fetched(tmp_path, monkeypatch):
+    """A fixed file from a local directory that has it by its checksum, the others fetched; the EOP
+    file again on `refresh`."""
+    from luneor import data
+
+    files = [f for f in data.FILES if f.name in ("de432s.bsp", "EIGEN-5C.gfc", "finals2000A.all")]
+    monkeypatch.setattr(data, "FILES", tuple(files))
+    calls = _catalogue(monkeypatch, lambda name: b"given")
+    into = tmp_path / "space" / "data"
+    local = data.CHECKOUT  # the repository's DE432s
+    (other := tmp_path / "other").mkdir()
+    (other / "EIGEN-5C.gfc").write_text("not the field")
+    lines = list(data.fetch(into, local=other))
+    assert lines == ["finals2000A.all: fetched", "EIGEN-5C.gfc: fetched", "de432s.bsp: fetched"]
+    (into / "de432s.bsp").unlink()
+    assert f"de432s.bsp: copied from {local}" in list(data.fetch(into, local=local))
+    assert (into / "de432s.bsp").read_bytes() == (local / "de432s.bsp").read_bytes()
+    calls.clear()
+    assert list(data.fetch(into)) == [f"{f.name}: present" for f in files]
+    assert {age for _, age in calls} == {7 * 86400.0}
+    assert "finals2000A.all: fetched" in list(data.fetch(into, refresh=True))

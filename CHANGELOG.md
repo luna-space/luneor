@@ -3,6 +3,13 @@
 What changed for a user of the package, the command line or the case files. Versions follow semantic versioning; before
 1.0.0 a minor version may change the interface.
 
+## 0.1.3 (2027-01-01)
+
+- On lunorbit 0.88.0, whose catalogue of the public data (`lunorbit.data`) `luneor init` now fetches by: where the
+  IERS's server does not answer, its tables and the Earth's orientation come from a second address. `luneor.data`'s
+  own list and download functions are gone (`FIXED`, `EOP`, `download`, `fetch_fixed`, `fetch_eop`, `sha256`; `FILES`
+  and `fetch_file` in their place).
+
 ## 0.1.2 (2027-01-01)
 
 - On lunorbit 0.87.0.
