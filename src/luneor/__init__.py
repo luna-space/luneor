@@ -11,4 +11,4 @@ finds the attitude along it, `luneor.sweeps` runs a case over a grid of its valu
 sequence the command `luneor design` runs. The guide is docs/guide/.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"

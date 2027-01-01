@@ -3,6 +3,10 @@
 What changed for a user of the package, the command line or the case files. Versions follow semantic versioning; before
 1.0.0 a minor version may change the interface.
 
+## 0.1.2 (2027-01-01)
+
+- On lunorbit 0.87.0.
+
 ## 0.1.1 (2027-01-01)
 
 - The README's links are full addresses: the package's page on PyPI shows the README, where the links relative to
