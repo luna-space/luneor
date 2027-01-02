@@ -98,7 +98,7 @@ def test_a_check_across_keys_is_located(tmp_path):
         design.case_of(cases.load(write(tmp_path, text)))
     assert str(e.value) == (
         f"{tmp_path / 'case.yaml'}:7:20: config: target.apogee_altitude: "
-        "at least the perigee's 600 km"
+        "550 km must be at least the perigee altitude, 600 km"
     )
     assert e.value.errors[0].path == "target.apogee_altitude"
 
@@ -115,7 +115,8 @@ def test_keys_of_the_older_form_show_the_new_line(tmp_path):
     doc = cases.load(write(tmp_path, "kind: design\nstart:\n  altitude_km: 500\n"))
     with pytest.raises(
         cases.CaseError,
-        match=r"start: units go in the values now: 'altitude_km: 500' is now 'altitude: 500 km'",
+        match=r"start: the unit must be in the value, not in the key. Write 'altitude: 500 km' "
+        r"in place of 'altitude_km: 500'",
     ):
         design.case_of(doc)
 

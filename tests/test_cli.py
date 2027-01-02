@@ -110,7 +110,7 @@ def test_init_goes_on_where_a_publisher_does_not_answer(tmp_path, capsys, monkey
     assert "tab5.2a.txt: not fetched from https://example.invalid: no answer" in printed.out
     assert "EIGEN-5C.gfc: fetched" in printed.out
     assert "de432s.bsp: present" in printed.out  # the package's copy
-    assert "not fetched: tab5.2a.txt, tab5.2b.txt, tab5.2d.txt, finals2000A.all." in printed.err
+    assert "these files: tab5.2a.txt, tab5.2b.txt, tab5.2d.txt, finals2000A.all." in printed.err
     assert [name for name, _ in calls] == [f.name for f in data.FILES]
     assert (space / "cases" / "gto-geo.yaml").is_file()
     # Without a list for the failures the first one is raised.

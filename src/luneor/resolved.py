@@ -2,36 +2,40 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The designed transfer solved again in its flight's model by multiple shooting.
+"""Solve a designed transfer again in the full dynamics, with multiple shooting.
 
-The design is made on averaged dynamics; flying its law (`luneor.flown`) shows what the
-averaging leaves out. Solving it again in the flight's model gives the transfer the full dynamics
-ask for: the law's nodes, the duration and each segment end's state the unknowns, the segments
-flown by an integrator (the thrust's arcs exact), the target met by the arrival's coasting mean.
-The design is the first guess. The case's `flight` section says where, its `resolve` how:
+The design uses averaged dynamics, so its thrust law does not reach the target exactly in the full
+dynamics (`luneor.flown`). `resolve` finds the fastest transfer in the model of the flight. The
+design is the first guess.
 
-    flight:
-      model: models/full.yaml
-      resolve:
-        segment: 1 d
-        stages: 8
+Multiple shooting divides the transfer into segments. These are the free values of the solver:
 
+- the costates at the nodes of the thrust law
+- the duration
+- the state at the end of each segment.
+
+lunorbit propagates each segment with all the forces of the model. The mean elements after the last
+segment must agree with the target.
+
+Example:
+    from luneor import design, resolved
+
+    case = design.read_case("case.yaml")  # its section `flight` contains `resolve`
     transfer = design.solve(case)
     result = resolved.resolve(transfer)
     print(result.summary())
 
-lunorbit's multiple shooting takes the fastest transfer at the model's thrust fraction, the arcs at
-the nodes, a target without ranges and no path constraints; a case asking for more is refused before
-anything is solved. With `eclipses: coast` the engine is off where less than half the Sun's disc is
-seen (an exact switch, not the design's smooth one); the flight model must have the Earth's shadow
-(the built-in `j2` has it). The design's thrust fraction with eclipses is the share of the time in
-the light, the shooting's arcs the revolution's: below 100 % the solve has the engine on less than
-its design, and arrives later. A start node the design chose is free again (the target's must be
-given), and so is an argument of perigee it took as 0° (from a circle every perigee costs the
-averaged design the same; a real field's do not). A real gravity field moves the first guess's
-arrival off the target (one raise in a 20 x 20 field: 0.0030 of eccentricity for 0.0016): `stages`
-approaches the target in steps from where the first guess arrives, each solved for the target alone,
-then the fastest from the last.
+Notes:
+    - Multiple shooting supports only the fastest transfer, with one thrust fraction and with coasts
+      at the nodes. It does not support ranges of the target, path constraints and a Sun exclusion.
+    - If the engine is off in eclipses, the model must contain the shadow of the central body. The
+      built-in model contains it. The engine is off if less than half of the Sun is visible.
+    - With eclipses and a thrust fraction less than 1, the transfer takes longer than the design. In
+      the design, the fraction is a part of the time in sunlight. In multiple shooting, it is a part
+      of the full revolution.
+    - If the design found the ascending node of the start, this node is free again. This is possible
+      only if the target has a given node. An argument of perigee that the design set to 0 degrees
+      is also free again.
 """
 
 from __future__ import annotations
@@ -45,30 +49,75 @@ from dataclasses import dataclass
 import lunorbit
 import numpy as np
 
-from luneor import design, flown
+from luneor import data, design, flown
 
 
 def refusal(case: design.Case) -> str | None:
-    """Why lunorbit's multiple shooting cannot take the case (None: it can)."""
+    """Return the limit of multiple shooting that the case does not satisfy, or `None`.
+
+    The text completes the sentence "Multiple shooting supports ...". An example is "only the
+    fastest transfer (objective.minimise: time)".
+    """
     o, t = case.operations, case.target
     if case.objective.minimise != "time":
-        return "the fastest transfer alone (objective.minimise: time)"
+        return "only the fastest transfer (objective.minimise: time)"
     if o.thrust_fraction < 1.0 and o.coasts != "nodes":
-        return "coasts at the nodes alone (operations.coasts: nodes)"
+        return "only coasts at the nodes (operations.coasts: nodes)"
     if o.excluding:
-        return "no Sun exclusion (operations.sun_exclusion)"
+        return "only cases without a Sun exclusion (operations.sun_exclusion)"
     if case.path.bounded():
-        return "no path constraints"
+        return "only cases without path constraints (path)"
     if t.a_range_km is not None or t.e_range is not None or t.inclination_range_deg is not None:
-        return "a target without ranges"
+        return "only targets without ranges"
     return None
 
 
 @dataclass(frozen=True)
 class Resolved:
-    """The transfer solved again in the flight's model: why the solver stopped, the duration and
-    the propellant against the design's, the law's nodes against the design's, the stages, the
-    arrival's mean elements against the target, the solve's counts and times, and its log."""
+    """The transfer that multiple shooting found in the full dynamics.
+
+    Before you use the numbers, make sure that `met` is `True`. If `converged` is `False`, the
+    transfer is not an optimum.
+
+    Attributes:
+        resolve: The settings.
+        model: The description of the model.
+        segments: The number of segments.
+        stop: Why the solver stopped, as in `luneor.design.Solve.stop`.
+        converged: `True` if the solver found an optimum.
+        met: `True` if the transfer reaches the target.
+        iterations: The number of iterations.
+        duration_days: The duration [days].
+        designed_duration_days: The duration of the design [days].
+        propellant_kg: The propellant [kg].
+        designed_propellant_kg: The propellant of the design [kg].
+        on_share: The part of the duration with the engine on.
+        switches: The number of times that the engine switches on or off.
+        stages: The number of stages.
+        stage_iterations: The number of iterations in each stage. The last value is for the
+            optimisation.
+        node_turn_deg: The change of the ascending node of the start [deg]. It is 0 if the node is
+            not free.
+        arrival: The mean elements at the arrival.
+        target: The target at the arrival. Its ascending node includes the drift during the
+            transfer.
+        nodes: The costates, with one row for each costate node and five columns. Each row is a unit
+            vector.
+        designed_nodes: The costates of the design.
+        worst_rows: The five constraints with the largest violations, as pairs of the name and the
+            violation divided by the tolerance.
+        values: The number of evaluations of the constraints.
+        derivatives: The number of evaluations of the partials.
+        values_seconds: The time for the constraints [s].
+        derivatives_seconds: The time for the partials [s].
+        seconds: The full calculation time [s].
+        history: The iterations of the solver.
+        end_epoch: The epoch of the arrival, in TDB.
+        end_icrf: The osculating state at the arrival in ICRF: the position [km] and the velocity
+            [km/s].
+        end_mass_kg: The mass at the arrival [kg].
+        dynamics: The name of the dynamics, if the model is a universe document.
+    """
 
     resolve: design.Resolve
     model: str
@@ -81,24 +130,22 @@ class Resolved:
     designed_duration_days: float
     propellant_kg: float
     designed_propellant_kg: float
-    on_share: float  # the engine's time on over the duration
+    on_share: float
     switches: int
     stages: int
     stage_iterations: tuple[int, ...]
-    node_turn_deg: float  # the start turned about the pole (a start node free)
+    node_turn_deg: float
     arrival: flown.Elements
     target: design.Target
-    nodes: np.ndarray  # the law's unit costates at its nodes (K x 5)
+    nodes: np.ndarray
     designed_nodes: np.ndarray
-    worst_rows: tuple[tuple[str, float], ...]  # the rows most violated (over their tolerance)
+    worst_rows: tuple[tuple[str, float], ...]
     values: int
     derivatives: int
     values_seconds: float
     derivatives_seconds: float
     seconds: float
     history: tuple[lunorbit.problem.SqpIteration, ...]
-    #: Where the transfer ends: the epoch (TDB), the osculating state in ICRF [km, km/s] and the
-    #: mass [kg]; the universe's dynamics it was solved in, where the model is one's.
     end_epoch: str = ""
     end_icrf: np.ndarray | None = None
     end_mass_kg: float = math.nan
@@ -106,37 +153,40 @@ class Resolved:
 
     @property
     def law_turn_deg(self) -> float:
-        """The largest angle between a node's costates and the design's [deg]."""
+        """The largest angle between the costates at a node and those of the design [deg]."""
         a = self.nodes / np.linalg.norm(self.nodes, axis=1, keepdims=True)
         b = self.designed_nodes / np.linalg.norm(self.designed_nodes, axis=1, keepdims=True)
         return float(np.degrees(np.arccos(np.clip(np.sum(a * b, axis=1), -1.0, 1.0))).max())
 
     def summary(self) -> str:
-        verdict = (
-            "converged"
-            if self.converged and self.met
-            else "the target met, not optimal"
-            if self.met
-            else "the target not met"
-        )
+        """Return the results as text, with one sentence on each line."""
+        after = f"{self.iterations} iterations and {self.seconds:.0f} s"
+        if self.converged and self.met:
+            verdict = f"The solver converged after {after}."
+        elif self.met:
+            verdict = (
+                f"The transfer reaches the target, but it is NOT an optimum, after {after} "
+                f"({self.stop})."
+            )
+        else:
+            verdict = f"The transfer does NOT reach the target, after {after} ({self.stop})."
         dt = (self.duration_days - self.designed_duration_days) * 24.0
         dm = (self.propellant_kg - self.designed_propellant_kg) * 1e3
-        turned = (
-            f"; the start's node turned {self.node_turn_deg:.4f} deg"
-            if self.node_turn_deg != 0.0
-            else ""
-        )
-        return (
-            f"solved again in {self.model} by multiple shooting ({self.segments} segments, "
-            f"{self.stages} stages): {verdict} ({self.stop}) in {self.iterations} iterations, "
-            f"{self.seconds:.0f} s; {self.duration_days:.4f} days ({dt:+.2f} h against the "
-            "design), "
-            f"propellant {self.propellant_kg:.3f} kg ({dm:+.1f} g), the engine on "
-            f"{self.on_share:.1%} of the time, the law's nodes within "
-            f"{self.law_turn_deg:.2f} deg of the design's{turned}"
-        )
+        lines = [
+            f"Solution in {self.model}, by multiple shooting with {self.segments} segments and "
+            f"{self.stages} stages.",
+            verdict,
+            f"The duration is {self.duration_days:.4f} days ({dt:+.2f} h from the design).",
+            f"The propellant is {self.propellant_kg:.3f} kg ({dm:+.1f} g from the design).",
+            f"The engine is on for {self.on_share:.1%} of the time.",
+            f"The thrust law differs by at most {self.law_turn_deg:.2f} deg from the design.",
+        ]
+        if self.node_turn_deg != 0.0:
+            lines.append(f"The node of the start orbit turned by {self.node_turn_deg:.4f} deg.")
+        return "\n".join(lines)
 
     def to_dict(self) -> dict:
+        """Return the results as a dictionary, as in `transfer.json`."""
         r = self.resolve
         return {
             "settings": {
@@ -198,7 +248,9 @@ class Resolved:
     )
 
     def rows(self):
-        """The solver's log (resolved_iterations.csv)."""
+        """Return the rows of `resolved_iterations.csv`, one for each iteration, in the order of
+        `COLUMNS`.
+        """
         for it in self.history:
             yield [
                 it.iteration,
@@ -236,20 +288,34 @@ def resolve(
     progress: Callable[[lunorbit.problem.SqpIteration], None] | None = None,
     threads: int = 0,
 ) -> Resolved:
-    """The transfer solved again where its case's `flight` says, as its `resolve` says (the
-    defaults where it says nothing). `progress` hears each of the solver's iterations as it ends.
+    """Solve the transfer again in the model of its flight.
 
-    Raises DesignError where the case asks for what the multiple shooting cannot take, where the
-    model cannot be built or the solver fails outright; a solve that stops without converging is
-    returned (its `stop`, `met`)."""
+    Arguments:
+        transfer: The designed transfer. Its case must have a flight. `Flight.resolve` contains the
+            settings, and the function uses the defaults if it is `None`.
+        progress: A function that lunorbit calls after each iteration, with a
+            `lunorbit.problem.SqpIteration`.
+        threads: The number of CPU threads. With 0, the function uses the setting of the case.
+
+    Returns:
+        The transfer in the full dynamics. If the solver stops before it converges, the function
+        does not raise an error. Read `met`, `converged` and `stop`.
+
+    Raises:
+        luneor.design.DesignError: Multiple shooting does not support the case, luneor cannot build
+            the model, or the solver failed.
+    """
     case = transfer.case
     flight = case.flight
     if flight is None:
-        raise design.DesignError(f"{case.name}: the case says nowhere to solve again (flight:)")
+        raise design.DesignError(
+            f"{case.name}: the case has no flight. Add the section 'flight' to give the model in "
+            "which luneor solves the transfer again."
+        )
     r = flight.resolve or design.Resolve()
     why = refusal(case)
     if why is not None:
-        raise design.DesignError(f"{case.name}: solved again in the full dynamics: {why}, for now")
+        raise design.DesignError(f"{case.name}: multiple shooting supports {why}.")
     clock = time.perf_counter()
     mu = case.body.mu_km3_s2
     duration = transfer.duration_days * 86400.0
@@ -301,10 +367,8 @@ def resolve(
     except (lunorbit.Error, ValueError, OSError) as e:
         hint = ""
         if "cannot open" in str(e) or "No such file" in str(e):
-            hint = " (the full model's public data: python3 scripts/fetch_data.py)"
-        raise design.DesignError(
-            f"{case.name}: solving again in the full dynamics: {e}{hint}"
-        ) from e
+            hint = f". {data.HOW_TO_FETCH}"
+        raise design.DesignError(f"{case.name}: the multiple shooting failed: {e}{hint}") from e
     worst = sorted(zip(out.rows, out.violations, strict=True), key=lambda q: -abs(q[1]))[:5]
     arrival = np.concatenate([np.asarray(out.arrival, dtype=float)[:5], [0.0]])
     arrival[5] = case.spacecraft.mass_kg - float(out.propellant)

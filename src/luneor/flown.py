@@ -2,28 +2,39 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The designed law flown in a model's dynamics.
+"""Propagate the thrust law of a design in the full dynamics of a model.
 
-The design is made on averaged dynamics. Flying its law in a model of the forces (J2 alone, or
-the full model of lunorbit's orbit determination) shows what the averaging leaves out:
+The design uses averaged dynamics. `fly` propagates the same thrust law with the forces of a model,
+for example J2 only, or a gravity field with drag and the Sun. The result shows the effects that the
+averages do not include.
 
+The calculation has these steps:
+
+- luneor finds the osculating state at the start. The mean elements of this state are those of the
+  start orbit.
+- lunorbit propagates the transfer. The direction of the thrust comes from the thrust law and the
+  osculating state.
+- luneor calculates the mean elements of the flight at each revolution, and compares them with the
+  design.
+- luneor calculates the mean elements of the orbit after the thrust stops. This is the orbit that
+  the transfer reached.
+
+Example:
     from luneor import design, flown
 
-    transfer = design.fastest(case)  # the case's `flight` says where to fly it
+    case = design.read_case("cases/gto-geo.yaml")  # its section `flight` gives the model
+    transfer = design.fastest(case)
     result = flown.fly(transfer)
     print(result.summary())
 
-The start's osculating state is the one whose mean elements are the case's start; the mean elements
-are averages of the osculating elements over a revolution either side, computed by propagation, and
-the osculating state comes from them by a fixed-point iteration. Any eccentricity and inclination.
-The law is flown with thrust on throughout, its direction from the osculating state, in the axes of
-the Earth's equator at the start; the flight's mean elements at each revolution are compared with
-the design (29).
-
-The orbit reached is the mean of the orbit coasting after the thrust stops. Besides what the
-averaged dynamics leave out, it carries the thrust's own short-period terms at the point where it
-stops: the averaged design does not say where in its last revolution the thrust ends (tens of km
-of a at GEO for 300 mN on a tonne).
+Notes:
+    - The mean elements are averages of the osculating elements over the revolution before and the
+      revolution after an epoch. luneor propagates the orbit without thrust to calculate them.
+    - The design does not give the position in the last revolution at which the thrust stops. For
+      this reason, the orbit that the transfer reached also contains short-period terms of the
+      thrust. In GEO, with 300 mN and 1000 kg, they are of the order of 100 km in the semi-major
+      axis.
+    - To find a transfer that reaches the target in the full dynamics, use `luneor.resolved`.
 """
 
 from __future__ import annotations
@@ -52,8 +63,17 @@ MARGIN_DAYS = 3.0
 
 @dataclass(frozen=True)
 class Elements:
-    """Mean (or osculating) elements: a [km], e, i, node and argument of perigee [deg]. The node is
-    NaN on an equatorial orbit, the argument of perigee also on a circular one."""
+    """The mean or the osculating elements of an orbit.
+
+    Attributes:
+        a_km: The semi-major axis [km].
+        e: The eccentricity.
+        inclination_deg: The inclination [deg].
+        node_deg: The right ascension of the ascending node [deg]. For mean elements, it is NaN if
+            the inclination is less than 1e-4 degrees.
+        argument_of_perigee_deg: The argument of perigee [deg]. For mean elements, it is NaN if the
+            inclination is less than 1e-4 degrees or the eccentricity is less than 1e-9.
+    """
 
     a_km: float
     e: float
@@ -63,7 +83,11 @@ class Elements:
 
     @classmethod
     def of(cls, state: np.ndarray) -> Elements:
-        """The elements of an averaged state (p, f, g, h, k, mass)."""
+        """Return the elements of an averaged state.
+
+        Arguments:
+            state: The averaged state: p [km], f, g, h, k and the mass [kg].
+        """
         el = lunorbit.transfer.averaged_elements(np.asarray(state, dtype=float))
         i = math.degrees(el["i"])
         equatorial = i < 1e-4
@@ -80,17 +104,50 @@ def _angle(a: float, b: float) -> float:
 
 @dataclass(frozen=True)
 class Flown:
-    """The law flown: the model and the frame; the start's osculating state; the flight's mean
-    elements at each revolution against the design's; the orbit reached against the design's end
-    and the target."""
+    """The flight: the result of the propagation of the thrust law in a model.
+
+    The arrays have one value for each revolution of the flight.
+
+    Attributes:
+        flight: The settings of the propagation.
+        model: The description of the model.
+        frame: The description of the axes of the transfer.
+        start_osculating: The osculating elements at the start.
+        start_icrf: The osculating state at the start in ICRF: the position [km] and the velocity
+            [km/s].
+        start_iterations: The number of iterations to find the osculating state at the start.
+        t_days: The time of each revolution from the start [days].
+        flown_a_km: The mean semi-major axis of the flight [km].
+        flown_e: The mean eccentricity of the flight.
+        flown_inclination_deg: The mean inclination of the flight [deg].
+        designed_a_km: The semi-major axis of the design [km].
+        designed_e: The eccentricity of the design.
+        designed_inclination_deg: The inclination of the design [deg].
+        mass_kg: The mass [kg].
+        end_epoch: The epoch at which the thrust stops.
+        end_icrf: The osculating state at which the thrust stops, in ICRF [km, km/s].
+        reached: The mean elements of the orbit after the thrust stops.
+        designed_end: The mean elements at the end of the design.
+        target: The target at the arrival. Its ascending node includes the drift during the
+            transfer.
+        steps: The number of steps of the integrator.
+        seconds: The calculation time [s].
+        end_mass_kg: The mass at the end [kg].
+        dynamics: The name of the dynamics, if the model is a universe document.
+        switch: How the engine switches. `"engine"`: the engine is fully on or fully off, and the
+            mass is the mass that this engine uses. `"design"`: the engine follows the smooth switch
+            of the design, and the mass is the mass of the design.
+        on_days: The time with the engine on [days], only with the switch `"engine"`. If not, it is
+            NaN.
+    """
 
     flight: design.Flight
     model: str
     frame: str
     start_osculating: Elements
-    start_icrf: np.ndarray  # r [km], v [km/s]: the osculating start in ICRF
+    start_icrf: np.ndarray
     start_iterations: int
-    t_days: np.ndarray  # the revolutions' epochs from the start
+    t_days: np.ndarray
     flown_a_km: np.ndarray
     flown_e: np.ndarray
     flown_inclination_deg: np.ndarray
@@ -99,16 +156,16 @@ class Flown:
     designed_inclination_deg: np.ndarray
     mass_kg: np.ndarray
     end_epoch: str
-    end_icrf: np.ndarray  # the osculating state where the thrust stops, in ICRF
+    end_icrf: np.ndarray
     reached: Elements
     designed_end: Elements
     target: design.Target
     steps: int
     seconds: float
-    end_mass_kg: float = math.nan  # the mass where the thrust stops
-    dynamics: str = ""  # the universe's dynamics flown in, where the model is one's
-    switch: str = "design"  # how the engine switches: the design's, or its own ("engine")
-    on_days: float = math.nan  # the engine's time on, its own switch alone
+    end_mass_kg: float = math.nan
+    dynamics: str = ""
+    switch: str = "design"
+    on_days: float = math.nan
 
     COLUMNS = (
         "t_days",
@@ -123,18 +180,25 @@ class Flown:
 
     @property
     def difference_a_m(self) -> np.ndarray:
+        """The semi-major axis of the flight minus that of the design, at each revolution [m]."""
         return (self.flown_a_km - self.designed_a_km) * 1e3
 
     @property
     def difference_e(self) -> np.ndarray:
+        """The eccentricity of the flight minus that of the design, at each revolution."""
         return self.flown_e - self.designed_e
 
     @property
     def difference_inclination_deg(self) -> np.ndarray:
+        """The inclination of the flight minus that of the design, at each revolution [deg]."""
         return self.flown_inclination_deg - self.designed_inclination_deg
 
     def last(self) -> tuple[float, float, float]:
-        """The flight against the design at the last revolution: a [m], e, i [deg]."""
+        """Return the differences between the flight and the design at the last revolution.
+
+        Returns:
+            The differences in the semi-major axis [m], the eccentricity and the inclination [deg].
+        """
         return (
             float(self.difference_a_m[-1]),
             float(self.difference_e[-1]),
@@ -142,7 +206,11 @@ class Flown:
         )
 
     def largest(self) -> tuple[float, float, float]:
-        """The largest differences over the flight (signed): a [m], e, i [deg]."""
+        """Return the largest differences between the flight and the design, with their signs.
+
+        Returns:
+            The differences in the semi-major axis [m], the eccentricity and the inclination [deg].
+        """
 
         def signed(x: np.ndarray) -> float:
             return float(x[int(np.argmax(np.abs(x)))])
@@ -154,9 +222,14 @@ class Flown:
         )
 
     def reached_minus_target(self) -> dict[str, float | None]:
-        """The orbit reached against the target at the arrival (its node and perigee drifted): a
-        [m], e, i [deg], and the argument of perigee and the node [deg] where the target gives
-        them; against a range, how far outside it (0 within); None where the element is free."""
+        """Return the differences between the orbit that the transfer reached and the target.
+
+        Returns:
+            A dictionary with the keys `a_m`, `e` and `inclination_deg`. If the target has an
+            argument of perigee or an ascending node, there are also `argument_of_perigee_deg` and
+            `node_deg`. For an element with a range, the value is the distance from the range, and 0
+            is in the range. For a free element, the value is `None`.
+        """
         r, t = self.reached, self.target
 
         def off(value: float, given: float | None, span: design.Range | None) -> float | None:
@@ -180,7 +253,12 @@ class Flown:
         return out
 
     def reached_minus_designed(self) -> dict[str, float]:
-        """The orbit reached against the design's end: a [m], e, i [deg]."""
+        """Return the differences between the orbit that the transfer reached and the end of the
+        design.
+
+        Returns:
+            A dictionary with the keys `a_m`, `e` and `inclination_deg`.
+        """
         r, d = self.reached, self.designed_end
         return {
             "a_m": (r.a_km - d.a_km) * 1e3,
@@ -189,6 +267,7 @@ class Flown:
         }
 
     def summary(self) -> str:
+        """Return the results as text, with one sentence on each line."""
         a, e, i = self.last()
         miss = self.reached_minus_target()  # none where the target leaves the element free
         of = {
@@ -200,23 +279,23 @@ class Flown:
             f"{name} {format(miss[key], form)}{unit}" if miss[key] is not None else f"{name} free"
             for key, (name, form, unit) in of.items()
         )
-        engine = ""
+        lines = [
+            f"Propagation in {Path(self.model).name}: {len(self.t_days)} revolutions.",
+            f"The last revolution minus the design: a {a:+.1f} m, e {e:+.2e}, i {i:+.2e} deg.",
+            f"The end orbit minus the target: {off}.",
+        ]
         if self.switch == "engine":
             duration = self.t_end_days()
             share = self.on_days / duration if duration > 0.0 else math.nan
-            engine = f"; the engine off in the shadow by its own switch, on {share:.1%} of the time"
-        return (
-            f"flown in {Path(self.model).name}: {len(self.t_days)} revolutions; "
-            f"the last against the design a {a:+.1f} m, e {e:+.2e}, i {i:+.2e} deg; "
-            f"the orbit reached against the target {off}{engine}"
-        )
+            lines.append(f"The engine is off in the shadow. It is on for {share:.1%} of the time.")
+        return "\n".join(lines)
 
     def t_end_days(self) -> float:
-        """The flight's duration: from its start to where the thrust stops."""
+        """Return the duration of the flight, from the start to the end of the thrust [days]."""
         return (lunorbit.Epoch(self.end_epoch) - lunorbit.Epoch(self.flight.epoch)) / 86400.0
 
     def rows(self) -> list[list[float]]:
-        """The revolutions as rows of COLUMNS."""
+        """Return the rows of `flight.csv`, one for each revolution, in the order of `COLUMNS`."""
         columns = [
             self.t_days,
             self.flown_a_km,
@@ -230,7 +309,9 @@ class Flown:
         return [list(row) for row in zip(*(c.tolist() for c in columns), strict=True)]
 
     def to_dict(self) -> dict:
-        """The flight as plain data (the transfer file's `flight`, without the revolutions)."""
+        """Return the flight as a dictionary, as in `transfer.json`. It does not contain the
+        revolutions.
+        """
         a, e, i = self.last()
         la, le, li = self.largest()
         return {
@@ -263,8 +344,11 @@ class Flown:
 
 
 def de432s() -> Path:
-    """DE432s in the data directory (a workspace's data/, `luneor init`; a checkout's,
-    scripts/fetch_data.py): the Sun of the built-in model's shadow."""
+    """Return the path of the ephemeris `de432s.bsp` in the data directory.
+
+    The built-in model uses it for the position of the Sun, which it needs for the shadow of the
+    Earth.
+    """
     return data.directory() / "de432s.bsp"
 
 
@@ -273,9 +357,11 @@ SHADOW_AREA_KM2 = 1e-12
 
 
 def margin_days(case: design.Case) -> float:
-    """The model's span beyond a flight each way [days]: `MARGIN_DAYS`, or two revolutions of the
-    larger of the start's and the target's orbits where that is more (the coasts that average the
-    state at either end take a revolution and a quarter)."""
+    """Return the time that the span of a model must include before and after the flight [days].
+
+    luneor propagates the orbit before the start and after the end to calculate the mean elements.
+    The margin is two revolutions of the larger orbit, with a minimum of 3 days.
+    """
     a = max(case.start.a_km, case.target.aimed(case.start)[0])
     period = 2.0 * math.pi * math.sqrt(a**3 / case.body.mu_km3_s2) / 86400.0
     return max(MARGIN_DAYS, 2.0 * period)
@@ -288,10 +374,20 @@ def model_of(
     days: float,
     adjust: Callable[[lunorbit.model.ModelDescription], None] | None = None,
 ) -> lunorbit.model.Model:
-    """The model of a flight of `days` from t0: J2 built in (with the engine off in eclipses, the
-    Earth's shadow too: DE432s's Sun, a radiation pressure term of negligible area with the Earth
-    its occulter), or the model file with its span over the flight and the spacecraft's mass at the
-    start, and `adjust` applied to its description before it is built."""
+    """Return the built model of lunorbit for a flight.
+
+    The built-in model contains the point mass and J2. If the engine is off in eclipses, it also
+    contains the shadow of the Earth. For a model file, luneor sets the span to the flight and the
+    mass to the mass of the case.
+
+    Arguments:
+        case: The case.
+        flight: The settings of the propagation.
+        t0: The epoch of the start.
+        days: The duration of the flight [days].
+        adjust: A function that can change the description of the model before lunorbit builds it.
+            luneor does not call it for the built-in model.
+    """
     body = case.body
     if flight.model == design.BUILT_IN_MODEL:
         earth = lunorbit.model.Body(
@@ -348,8 +444,7 @@ def model_of(
 
 
 def is_universe(path: str | Path) -> bool:
-    """Whether a flight's model file is a universe document of lunorbit's (`kind: universe`), one
-    of whose dynamics is then the model."""
+    """Return `True` if a model file is a universe document of lunorbit (`kind: universe`)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
@@ -359,16 +454,23 @@ def is_universe(path: str | Path) -> bool:
 
 @dataclass(frozen=True)
 class Setting:
-    """Where a law is flown: the model, the transfer's frame (its axes as rows in ICRF: a state x
-    in ICRF is `axes @ x` in the frame), the central body's gravitational parameter as the model
-    has it [km^3/s^2], and what the model is in words."""
+    """The model and the axes for the propagation of a thrust law.
+
+    Attributes:
+        model: The built model of lunorbit.
+        axes: The axes of the transfer. Each row is one axis in ICRF. `axes @ r` changes a position
+            from ICRF to these axes.
+        mu: The gravitational parameter of the central body [km^3/s^2].
+        name: The description of the model.
+        frame: The description of the axes.
+        dynamics: The name of the dynamics, if the model is a universe document.
+    """
 
     model: lunorbit.model.Model
     axes: np.ndarray
     mu: float
     name: str
     frame: str
-    #: The universe's dynamics that is the model; none: the model is no universe's.
     dynamics: str = ""
 
 
@@ -389,13 +491,14 @@ def _in_universe(
     about = [d.name for d in universe.dynamics if d.center == centre]
     name = flight.dynamics or (about[0] if about else None)
     if name is None:
-        raise design.DesignError(f"{path.name}: it has no dynamics about {centre}")
+        raise design.DesignError(f"{path.name} has no dynamics about the {centre}.")
     craft = universe.spacecraft[0].name if len(universe.spacecraft) else None
     description = universe.model_description(name, spacecraft=craft, mass=case.spacecraft.mass_kg)
     if description.dynamics.center != centre:
         raise design.DesignError(
-            f"{path.name}: its dynamics {name} is about {description.dynamics.center}, the "
-            f"transfer about {centre}"
+            f"{path.name}: the central body of the dynamics '{name}' is "
+            f"'{description.dynamics.center}', but the transfer is about the {centre}. Give other "
+            "dynamics in 'flight.dynamics'."
         )
     margin = margin_days(case) * 86400.0
     description.dynamics.span = lunorbit.universe.Span(
@@ -409,14 +512,14 @@ def _in_universe(
     if case.frame is not None and flight.axes is None:
         # About the Moon: the design's frame, its equator at the start.
         axes = np.asarray(case.frame)
-        frame = "the Moon's equator at the start (its principal axes' pole)"
+        frame = "the equator of the Moon at the start (from its principal axes)"
     elif wanted is None:
         axes = np.eye(3)
-        frame = "ICRF's axes (the universe names no equator of the body)"
+        frame = "ICRF (the universe has no equator axes of the body)"
     else:
         turn = np.asarray(universe.transform("icrf", wanted, t0, dynamics=name))
         axes = np.ascontiguousarray(turn[:3, :3])
-        frame = f"the universe's axes {wanted} at the start"
+        frame = f"the axes '{wanted}' of the universe at the start"
     mu = next(b.gm for b in universe.bodies if b.name == centre)
     return Setting(model, axes, float(mu), f"{path.name}, its dynamics {name}", frame, name)
 
@@ -428,9 +531,25 @@ def setting(
     days: float,
     adjust: Callable[[lunorbit.model.ModelDescription], None] | None = None,
 ) -> Setting:
-    """The model, the frame and the body's gravitational parameter of a flight of `days` from t0:
-    `model_of`'s with the Earth's equator at the start, or, where the flight's model file is a
-    universe, one of its dynamics with its own axes."""
+    """Return the model and the axes for a flight.
+
+    - For the built-in model and for a model file, the axes are those of the equator of the Earth at
+      the start. They are the ICRF axes if the model has no Earth orientation.
+    - For a universe document, the axes come from `Flight.axes` or from the equator axes of the
+      document.
+    - About the Moon, the axes are those of the equator of the Moon at the start.
+
+    Arguments:
+        case: The case.
+        flight: The settings of the propagation.
+        t0: The epoch of the start.
+        days: The duration of the flight [days].
+        adjust: A function that can change the description of the model before lunorbit builds it.
+            luneor does not call it for the built-in model.
+
+    Raises:
+        luneor.design.DesignError: The universe has no dynamics about the central body.
+    """
     if flight.model != design.BUILT_IN_MODEL and is_universe(flight.model):
         return _in_universe(case, flight, t0, days, adjust)
     model = model_of(case, flight, t0, days, adjust)
@@ -442,9 +561,9 @@ def setting(
     else:
         name = "point mass and J2 (built in)"
     frame = (
-        "ICRF's axes (the model has no Earth orientation; J2 about ICRF's z)"
+        "ICRF (the model has no Earth orientation)"
         if np.allclose(axes, np.eye(3), rtol=0.0, atol=0.0)
-        else "the Earth's equator at the start"
+        else "the equator of the Earth at the start"
     )
     return Setting(model, axes, case.body.mu_km3_s2, name, frame)
 
@@ -471,24 +590,41 @@ def _icrf(axes: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 def own_switch(case: design.Case, transfer: design.Transfer) -> bool:
-    """Whether the law is flown with the engine's own switch (lunorbit's `switch='engine'`): where
-    the design coasts in the shadow alone (`eclipses: coast`, the engine on otherwise throughout,
-    one fraction), so that the flight's mass is the engine's. With a fraction below 100 % the
-    design's fraction is the share of the time in the light and the engine's arcs the revolution's:
-    such a law is flown by the design's switch, its mass the design's."""
+    """Return `True` if the engine of the flight is fully on or fully off.
+
+    This is possible only if eclipses are the only coasts: the engine is off in the shadow, and the
+    thrust fraction is 1. In all other cases, the flight uses the smooth switch and the mass of the
+    design.
+    """
     o = case.operations
     return o.shadowed and o.thrust_fraction >= 1.0 and len(transfer.fractions) == 0
 
 
 def fly(transfer: design.Transfer, flight: design.Flight | None = None) -> Flown:
-    """The transfer's law flown where `flight` (by default the case's) says.
+    """Propagate the thrust law of a transfer in the full dynamics of a model.
 
-    Raises DesignError where the model cannot be built or the flight fails (a model file's data
-    not covering the flight, an orbit that decays)."""
+    Arguments:
+        transfer: The designed transfer.
+        flight: The settings of the propagation. The default is the flight of the case.
+
+    Returns:
+        The flight, with its differences from the design and from the target.
+
+    Raises:
+        luneor.design.DesignError: The case has no flight, luneor cannot build the model, or the
+            propagation failed. For example, the data files do not include the epochs of the flight.
+
+    Example:
+        result = flown.fly(transfer)
+        print(result.reached_minus_target())
+    """
     case = transfer.case
     flight = flight or case.flight
     if flight is None:
-        raise design.DesignError(f"{case.name}: the case says nowhere to fly the law (flight:)")
+        raise design.DesignError(
+            f"{case.name}: the case has no flight. Add the section 'flight' to give the model in "
+            "which luneor propagates the thrust law."
+        )
     clock = time.perf_counter()
     duration = transfer.duration_days * 86400.0
     own = own_switch(case, transfer)
@@ -524,10 +660,15 @@ def fly(transfer: design.Transfer, flight: design.Flight | None = None) -> Flown
     except (lunorbit.Error, ValueError, OSError) as e:
         hint = ""
         if "cannot open" in str(e) or "No such file" in str(e):
-            hint = " (the full model's public data: python3 scripts/fetch_data.py)"
-        raise design.DesignError(f"{case.name}: flying the law: {e}{hint}") from e
+            hint = f". {data.HOW_TO_FETCH}"
+        raise design.DesignError(
+            f"{case.name}: the propagation of the thrust law failed: {e}{hint}"
+        ) from e
     if len(f.times) == 0:
-        raise design.DesignError(f"{case.name}: the flight is shorter than two revolutions")
+        raise design.DesignError(
+            f"{case.name}: the transfer is too short. The flight must have at least two "
+            "revolutions."
+        )
     flown = [Elements.of(x) for x in f.means]
     designed = [Elements.of(x) for x in f.designed]
     a, ex, ey, i, raan, _ = lunorbit.orbits.elements(start.x, mu, "circular")

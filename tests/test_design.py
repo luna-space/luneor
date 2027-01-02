@@ -110,7 +110,10 @@ spacecraft:
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        ("settings:\n  nodes: 10\n  intervals: 40\n", r"intervals: a multiple of nodes - 1 = 9"),
+        (
+            "settings:\n  nodes: 10\n  intervals: 40\n",
+            r"intervals: 40 must be a multiple of nodes - 1 = 9",
+        ),
         ("forces:\n  j4: true\n", r"13:3: config: forces.j4: unknown key 'j4'"),
         ("colour: blue\n", r"12:1: config: colour: unknown key 'colour'"),
         (
@@ -129,14 +132,14 @@ spacecraft:
             "operations:\n  coasts: apsides\n",
             r"operations.coasts: unknown choice 'apsides' \(one of: nodes, effectivity\)",
         ),
-        ("settings:\n  samples: 4\n", r"settings.samples: at least 8"),
+        ("settings:\n  samples: 4\n", r"settings.samples: 4 must be at least 8"),
         (
             "objective:\n  minimise: propellant\n",
-            r"objective.duration: given with 'minimise: propellant'",
+            r"objective.duration: give a duration with 'minimise: propellant'",
         ),
         (
             "objective:\n  duration: 30 d\n",
-            r"objective.duration: given with 'minimise: propellant'",
+            r"objective.duration: give a duration with 'minimise: propellant'",
         ),
         (
             "objective:\n  minimise: cost\n",
@@ -148,7 +151,7 @@ spacecraft:
         ),
         (
             "operations:\n  thrust_fraction_max: 100 %\n",
-            r"operations.thrust_fraction_max: the bounds",
+            r"operations.thrust_fraction_max: thrust_fraction_min is 5 %",
         ),
     ],
 )
@@ -203,20 +206,20 @@ def test_values_in_other_units(tmp_path):
 
 def test_the_older_keys_are_refused_with_the_new_line(tmp_path):
     text = BASE.replace("  thrust: 15 mN\n", "  thrust_mn: 15\n")
-    with pytest.raises(cases.CaseError, match=r"'thrust_mn: 15' is now 'thrust: 15 mN'"):
+    with pytest.raises(cases.CaseError, match=r"'thrust: 15 mN' in place of 'thrust_mn: 15'"):
         design.read_case(write(tmp_path, text))
     text = BASE.replace("  altitude: 1000 km\n", "  a_km: 7378\n  e: 0.01\n")
     with pytest.raises(
         cases.CaseError,
-        match=r"target: .*'a_km: 7378' is now 'semi_major_axis: 7378 km'; "
-        r"'e: 0.01' is now 'eccentricity: 0.01'",
+        match=r"target: .*'semi_major_axis: 7378 km' in place of 'a_km: 7378', "
+        r"and 'eccentricity: 0.01' in place of 'e: 0.01'",
     ):
         design.read_case(write(tmp_path, text))
 
 
 def test_an_eccentricity_needs_its_size(tmp_path):
     text = BASE.replace("  altitude: 1000 km\n", "  altitude: 1000 km\n  eccentricity: 0.01\n")
-    with pytest.raises(cases.CaseError, match="a given eccentricity goes with semi_major_axis"):
+    with pytest.raises(cases.CaseError, match="With 'altitude', the eccentricity must be 'free'"):
         design.read_case(write(tmp_path, text))
     text = BASE.replace("  altitude: 500 km\n", "  perigee_altitude: 500 km\n")
     with pytest.raises(cases.CaseError, match="start: missing key 'apogee_altitude'"):
@@ -343,7 +346,7 @@ def test_path_constraints(tmp_path):
     assert held.duration_days > free.duration_days + 0.1
     assert [key for key, _ in held.path_excursions] == ["perigee_altitude", "apogee_altitude"]
     assert all(v <= 0.1 for _, v in held.path_excursions)  # within the mesh tolerance, km
-    assert "the path constraints (perigee altitude, apogee altitude) held" in held.summary()
+    assert "constraints at all points (perigee altitude, apogee altitude)" in held.summary()
     out = held.write(tmp_path / "held")
     data = json.loads((out / "transfer.json").read_text())["transfer"]
     assert data["path"]["constraints"]["apogee_altitude"] == {"min": None, "max": 45000.0}
@@ -434,7 +437,7 @@ def test_success_is_the_solvers_status(tmp_path, capsys):
     )
     assert main(["design", str(case), "-o", str(tmp_path / "cli")]) == 3
     printed = capsys.readouterr().out
-    assert "what holds the last solve back" in printed and "violated" in printed
+    assert "Diagnosis of the last solve" in printed and "violated" in printed
 
 
 def test_a_time_limit_answers_with_what_it_has(tmp_path):
@@ -501,11 +504,13 @@ def test_the_device(tmp_path, monkeypatch):
         assert (
             design.case_of(cases.load(write(tmp_path, BASE + joint + gpu))).settings.device == "gpu"
         )
-        with pytest.raises(cases.CaseError, match="option: joint. takes continuous"):
+        with pytest.raises(
+            cases.CaseError, match="'gpu' is not possible with 'attitude.option: joint'"
+        ):
             text = "operations:\n  thrust_fraction: 80 %\n" + joint + gpu
             design.case_of(cases.load(write(tmp_path, BASE + text)))
         m.setattr(machine, "gpus", lambda: [])
-        with pytest.raises(cases.CaseError, match="no CUDA device here"):
+        with pytest.raises(cases.CaseError, match="lunorbit found no GPU"):
             design.case_of(cases.load(write(tmp_path, BASE + gpu)))
     described = machine.describe()
     assert described["cores"] >= 1 and described["lunorbit_cuda"] == bool(lunorbit.cuda)
@@ -573,8 +578,8 @@ def test_the_example_on_the_command_line(tmp_path, capsys):
     out = tmp_path / "gto-geo"
     assert main(["design", str(ROOT / "cases" / "gto-geo.yaml"), "-o", str(out), "-q"]) == 0
     printed = capsys.readouterr().out
-    assert "GTO to GEO: 81.026 days" in printed and "the engine off in eclipses" in printed
-    assert "flown in point mass and J2 with the Earth's shadow (built in)" in printed
+    assert "GTO to GEO: 81.026 days" in printed and "The engine is off in eclipses." in printed
+    assert "Propagation in point mass and J2 with the Earth's shadow (built in)" in printed
     assert (out / "report.html").is_file() and (out / "flight.csv").is_file()
 
 
@@ -624,7 +629,8 @@ def test_a_coasting_transfer(tmp_path):
     assert 0.99 < thrusting <= 1.0 + 1e-9
     assert coasting.propellant_kg / full.propellant_kg == pytest.approx(thrusting, rel=1e-9)
     summary = coasting.summary()
-    assert "thrust 80 % of each revolution (2 arcs, the coasts at the antinodes)" in summary
+    assert "The engine is on for 80 % of each revolution, in 2 thrust arcs." in summary
+    assert "The coasts are halfway between the nodes." in summary
     out = coasting.write(tmp_path / "out")
     with (out / "thrust.csv").open() as f:
         rows = list(csv.DictReader(f))
@@ -694,7 +700,7 @@ def test_the_least_propellant_for_a_duration(tmp_path):
     assert longer.fractions[0] == pytest.approx(0.8 / 1.1, abs=0.01)
     assert longer.propellant_kg < fastest.propellant_kg
     assert longer.thrust.arcs == (2, 2, 2)
-    assert "the least propellant for" in longer.summary()
+    assert "uses the least propellant for" in longer.summary()
     with pytest.raises(design.DesignError, match="design.solve"):
         design.fastest(timed)
     out = longer.write(tmp_path / "out")
@@ -739,14 +745,14 @@ def test_a_free_start_node(tmp_path):
     t = design.solve(case)
     assert t.start_node_free and t.met
     assert t.case.start.node_deg == pytest.approx(30.0, abs=0.01)
-    assert "The start's node is free" in t.notes[-1]
+    assert "The ascending node of the start is free" in t.notes[-1]
     rate, _ = design.target_drift(t.case)
     arrival = t.case.target.node_deg + math.degrees(rate * t.duration_days * 86400)
     assert t.history.node_deg[-1] % 360 == pytest.approx(arrival % 360, abs=1e-4)
     loose = dataclasses.replace(case, target=dataclasses.replace(case.target, node_deg=None))
     anywhere = design.solve(loose)
     assert anywhere.case.start.node_deg == 0.0
-    assert "every start node costs nearly the same" in anywhere.notes[-1]
+    assert "All the start nodes cost almost the same" in anywhere.notes[-1]
     # The Sun and the Moon make the start's node matter, though little: 2e-5 between 30 and 0 deg.
     assert t.duration_days == pytest.approx(anywhere.duration_days, rel=1e-4)
     # One solve; the transfer solved from the node found is the same.
@@ -757,7 +763,7 @@ def test_a_free_start_node(tmp_path):
     assert fixed.law.costates == pytest.approx(t.law.costates, abs=1e-5)
     assert fixed.history.node_deg == pytest.approx(t.history.node_deg, abs=1e-4)
     # Both nodes free: no setup (every start node is as good); solve takes 0 deg.
-    with pytest.raises(design.DesignError, match="as good"):
+    with pytest.raises(design.DesignError, match="are both free"):
         design.setup_of(loose)
 
 
@@ -893,7 +899,7 @@ def test_the_sun_and_the_moon_at_the_start_epoch(tmp_path):
 
 
 def test_the_thrust_line_held_off_the_sun_s_line(tmp_path):
-    """lunorbit spec 0028 (88) to (90): the thrust's line held 10 deg off the Sun's, a path
+    """lunorbit spec 0028 (88) to (90): the thrust at least 10 deg from the Sun line, a path
     constraint, 256 points by default; GTO to GEO from 2027-01-01, warm from the design without it
     (its first solve), at ten law nodes (four cannot turn around the Sun's line: 211 s to run out
     of iterations, not tested), no shorter than without it, the summary says so; the flight in
@@ -916,12 +922,12 @@ def test_the_thrust_line_held_off_the_sun_s_line(tmp_path):
     without = design.solve(plain)
     with_zone = design.solve(case)
     assert with_zone.met and with_zone.converged
-    assert "without the Sun's line" in with_zone.solves[0].label
-    assert not any("could not be held off" in n for n in with_zone.notes)
+    assert "without the Sun exclusion" in with_zone.solves[0].label
+    assert not any("cannot keep the thrust away" in n for n in with_zone.notes)
     assert with_zone.duration_days >= without.duration_days * (1 - 1e-9)
-    assert "the thrust's line held 10 deg off the Sun's" in with_zone.summary()
+    assert "The thrust is at least 10 deg from the Sun line." in with_zone.summary()
     assert dict(with_zone.path_excursions).keys() == {"sun_exclusion"}
-    assert any(n.startswith("The Sun exclusion held at") for n in with_zone.notes)
+    assert any(n.startswith("The Sun exclusion applies at") for n in with_zone.notes)
     with pytest.raises(cases.CaseError, match="operations.sun_exclusion"):
         design.read_case(write(tmp_path, GTO + "operations:\n  sun_exclusion: 70 deg\n"))
     assert design.read_case(write(tmp_path, GTO + zone + "flight:\n  model: j2\n")).flight

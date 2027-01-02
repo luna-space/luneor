@@ -1,18 +1,17 @@
 # The Python interface
 
-The package's modules, from their docstrings: the same text `help( luneor.design.solve )` prints.
+These pages show the docstrings of the Python modules. `help(luneor.design.solve)` shows the same text.
 
-| Module | What it holds |
+| Module | Content |
 |---|---|
-| [`luneor.design`](design.md) | The case and the designed transfer |
-| [`luneor.flown`](flown.md) | The law flown in a model's full dynamics |
-| [`luneor.resolved`](resolved.md) | The transfer solved again there |
-| [`luneor.attitude`](attitude.md) | The attitude along the transfer |
-| [`luneor.sweeps`](sweeps.md) | A case over a grid of its values |
-| [`luneor.budgets`](budgets.md) | The propellant and the time, line by line |
-| [`luneor.run`](run.md) | The sequence the command `luneor design` runs |
-| [`luneor.cases`](cases.md) | Case files read and written |
-| [`luneor.data`](data.md) | The models' public data files |
+| [`luneor.design`](design.md) | A case, and the transfer that luneor designs for it |
+| [`luneor.flown`](flown.md) | The propagation with the thrust law in a model with all forces |
+| [`luneor.resolved`](resolved.md) | The transfer, solved again in such a model |
+| [`luneor.attitude`](attitude.md) | The attitude during the transfer |
+| [`luneor.sweeps`](sweeps.md) | One case for many values |
+| [`luneor.budgets`](budgets.md) | The propellant and the time of each part of a mission |
+| [`luneor.run`](run.md) | The steps of the command `luneor design` |
+| [`luneor.cases`](cases.md) | Functions that read and write case files |
+| [`luneor.data`](data.md) | The public data files of the models |
 
-lunorbit's own interface, on which these are made, is in
-[its documentation](https://github.com/luna-space/lunorbit/tree/main/docs/guide).
+luneor uses lunorbit. Its Python interface is in [the documentation of lunorbit](https://lunorbit.readthedocs.io).

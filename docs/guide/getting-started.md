@@ -1,70 +1,108 @@
 # Getting started
 
-luneor runs on Python 3.12 or later on Linux (x86_64), on lunorbit's wheel, which comes with it:
+## Install luneor
+
+You must have Linux on x86-64 and Python 3.12 or later.
 
 ```bash
-uv tool install luneor                    # or: pip install luneor, in a venv
+uv tool install luneor                    # or: pip install luneor, in a virtual environment
 luneor --version
-luneor init work                          # a workspace: cases/, models/, results/, and the data in data/
-cd work
-luneor design cases/gto-geo.yaml          # a first transfer: results/gto-geo/report.html
 ```
 
-`luneor init` copies the example case (a GTO to GEO transfer, with a sweep and a budget of it) and
-the models into the workspace, with the one data file the example needs: JPL's ephemeris DE432s,
-for the Sun behind the Earth's shadow, which comes with the package. It then downloads the models'
-other public data from their publishers, each checked by its SHA-256: the Earth's full model's
-(the IERS tables and the Earth's orientation, EIGEN-5C) and the Moon's (DE440, the Moon's
-orientation and its gravity field), 57 MB together. A publisher that does not answer is reported
-and the rest go on: the example needs none of them, and `luneor init` again fetches what is
-missing. `--no-data` downloads nothing. A case in a workspace's `cases/` finds the data in the
-workspace's `data/`; `LUNEOR_DATA` names another directory.
+This also installs [lunorbit](https://github.com/luna-space/lunorbit), the flight dynamics library that luneor uses.
 
-In a checkout, the gate makes the venv:
+## Design the first transfer
 
 ```bash
-git clone https://github.com/luna-space/luneor.git
-cd luneor
-bash scripts/check.sh                     # makes .venv, then the licence notices, lint and tests
-                                          # (LUNORBIT_WHEEL=<file>: lunorbit from a wheel file)
-.venv/bin/luneor design cases/gto-geo.yaml
-python3 scripts/fetch_data.py             # the models' other public data into data/ (the full model's, the Moon's)
+luneor init work                          # make the folder work/
+cd work
+luneor design cases/gto-geo.yaml          # design the transfer
 ```
 
-## Case files
+Then open the report `results/gto-geo/report.html` in your browser.
 
-A case file is YAML in block style: a `kind` (what it describes) and sections. A value with a
-dimension carries its unit, as in lunorbit's own files (`apogee_altitude: 35786 km`,
-`thrust: 300 mN`, `specific_impulse: 1600 s`), any unit of that dimension. A misspelt key is an error, not a
-default. A file is read whole: every error in it is reported at once, each at its line and column,
-a misspelt key or choice with the nearest one ("did you mean 'thrust'?").
+`luneor init` makes these folders:
+
+| Folder | Content |
+|---|---|
+| `cases/` | The example: a transfer from a GTO to GEO, with a sweep and a budget |
+| `models/` | The models with all forces, in which luneor can propagate a transfer |
+| `data/` | The public data files of the models |
+| `results/` | The results of your designs |
+
+The example needs one data file only: the ephemeris DE432s from JPL, which gives the position of the Sun for the
+shadow of the Earth. This file is in the package.
+
+`luneor init` downloads the other data files, which are 57 MB, from their publishers:
+
+- the Earth orientation, the tables of the IERS and the gravity field EIGEN-5C, for the Earth
+- the ephemeris DE440, the orientation of the Moon and its gravity field, for the Moon.
+
+It compares the SHA-256 checksum of each file that does not change. If a publisher does not answer, luneor tells you,
+and continues with the next file. Run `luneor init` again to get the missing files. If you do not want to download
+files, use `--no-data`.
+
+A case file in `cases/` uses the data in `data/` of the same folder. To use a different folder, set the environment
+variable `LUNEOR_DATA`.
+
+## Write a case file
+
+A case file is a YAML file. Its first key is `kind`: `design`, `sweep` or `budget`. The other keys describe the case.
+Write the unit with each value that has one. You can use any unit of the same type:
+
+```yaml
+start:
+  perigee_altitude: 250 km
+  apogee_altitude: 35786 km
+spacecraft:
+  thrust: 300 mN
+  specific_impulse: 1600 s
+```
+
+Check your files before you use them:
 
 ```bash
 luneor check cases/*.yaml
 ```
 
-Each kind's keys, their units, defaults and limits are declared once (`luneor/tables.py`, on
-lunorbit's tables). An editor that reads JSON Schema (VS Code's YAML extension, for one) checks and
-completes a case file as it is typed from its kind's schema:
+luneor shows all errors of a file at one time, with the line and the column of each. An unknown key is an error, and
+luneor proposes the nearest correct key: "did you mean 'thrust'?".
+
+[The reference](../reference/README.md) lists all keys with their units, defaults and limits. An editor such as VS
+Code can check a case file while you write it. For this, give the editor the JSON Schema of the file:
 
 ```bash
 luneor schema design -o design.schema.json
 ```
 
-## Results
+## Read the results
 
-A command writes a results directory: the data as JSON and CSV, and a report (one HTML page that
-reads offline, in light or dark). Every result records where it came from: this package's and
-lunorbit's versions, the case file and its SHA-256, the machine.
+Each command writes a folder with its results:
 
-A long run (a sweep) takes 80 % of the machine's cores by default; `LUNEOR_CORES` in the
-environment names another number, on a machine shared with other runs.
+- a report, which is one HTML page that you can read without a network
+- the data as JSON and CSV files.
 
-## The tools
+The results contain the versions of luneor and lunorbit, the case file with its SHA-256 checksum, and the processor of
+the computer. So you can find later how you made a result.
 
-- [design.md](design.md): a low-thrust transfer of many revolutions between two orbits, at the
-  least time or the least propellant, its law flown in a model's full dynamics and the transfer
-  solved again there, the attitude along it (`luneor design`); from Python, `luneor.design`.
-- [sweeps-and-budgets.md](sweeps-and-budgets.md): a design case over a grid of its values
-  (`luneor sweep`), and the propellant and the time line by line with their margins
-  (`luneor budget`).
+A sweep uses 80 % of the processor cores. If you want to use fewer cores, set the environment variable `LUNEOR_CORES`
+to their number.
+
+## Use a copy of the repository
+
+To change luneor, or to run its tests, get a copy of the repository:
+
+```bash
+git clone https://github.com/luna-space/luneor.git
+cd luneor
+bash scripts/check.sh                     # make .venv, then check the licence notices, the style and the tests
+.venv/bin/luneor design cases/gto-geo.yaml
+python3 scripts/fetch_data.py             # get the other public data of the models
+```
+
+To use lunorbit from a wheel file, set `LUNORBIT_WHEEL=<file>` before you run `scripts/check.sh`.
+
+## Next steps
+
+- [Design a transfer](design.md) describes the command `luneor design` and the Python module `luneor.design`.
+- [Sweeps and budgets](sweeps-and-budgets.md) describes the commands `luneor sweep` and `luneor budget`.

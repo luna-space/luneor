@@ -1,13 +1,13 @@
 # `luneor.run`
 
-What the command `luneor design` does, as one call.
+This module does all the steps of the command `luneor design` in one call.
 
 ```{eval-rst}
 .. automodule:: luneor.run
    :no-index:
 ```
 
-## The sequence
+## The steps
 
 ```{eval-rst}
 .. autoclass:: luneor.run.Outcome

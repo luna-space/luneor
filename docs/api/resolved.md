@@ -1,6 +1,8 @@
 # `luneor.resolved`
 
-[Solved again in the full dynamics](../guide/design.md#solved-again-in-the-full-dynamics) in the guide shows this at work.
+This module solves a transfer again in the full dynamics, so that it reaches its target there. The guide shows how to
+use it: [Solve the transfer again in the full
+dynamics](../guide/design.md#solve-the-transfer-again-in-the-full-dynamics).
 
 ```{eval-rst}
 .. automodule:: luneor.resolved

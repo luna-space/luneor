@@ -2,8 +2,9 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-# GTO to GEO over the engine: the thrust and the specific impulse, the design of cases/gto-geo.yaml
-# at each point.
+#
+# A sweep of the transfer from the GTO to GEO (gto-geo.yaml). It has five values of the thrust and
+# three values of the specific impulse.
 kind: sweep
 name: GTO to GEO over thrust and specific impulse
 design: gto-geo.yaml

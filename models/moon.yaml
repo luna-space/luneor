@@ -2,14 +2,24 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-# A universe of lunorbit's for a design about the Moon (a case with `body: moon`): the Moon's gravity
-# field to degree 50 (GL1800F, in DE440's principal axes), the Earth's and the Sun's pull, and the
-# Sun's radiation pressure with the shadows of the Moon and the Earth. The design takes the Moon's
-# gm, radius, J2 and J3 from here, and its frame, the Moon's equator at the start, from the
-# orientation file. The data files are public: `luneor init`, or `python3 scripts/fetch_data.py` in
-# a checkout, puts them into data/ (not in git).
 #
-# The spacecraft's area and reflectivity are placeholders: set your own. Its mass is the case's.
+# A universe document of lunorbit, for a transfer about the Moon (a case with `body: moon`).
+#
+# It contains these forces:
+#
+# - the gravity field GL1800F of the Moon to degree and order 50
+# - the gravity of the Earth and the Sun
+# - the radiation pressure of the Sun, with the shadows of the Moon and the Earth.
+#
+# The design gets the gravitational parameter, the radius, J2 and J3 of the Moon from this file. Its
+# axes are those of the equator of the Moon at the start. They come from the orientation file of
+# the ephemeris DE440.
+#
+# The data files are public. To get them, run `luneor init`, or `python3 scripts/fetch_data.py` in a
+# copy of the repository.
+#
+# The area and the coefficient `cr` of the spacecraft are only examples. Set the values of your
+# spacecraft. The mass comes from the case.
 schema_version: 1
 kind: universe
 name: moon

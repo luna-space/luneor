@@ -1,13 +1,14 @@
 # `luneor.attitude`
 
-[The case file](../guide/design.md#the-case-file) in the guide says what the `attitude` section asks.
+This module calculates the attitude of the spacecraft during a transfer. [The attitude](../guide/design.md#the-attitude)
+in the guide explains the section `attitude` of a case.
 
 ```{eval-rst}
 .. automodule:: luneor.attitude
    :no-index:
 ```
 
-## The case's section
+## The section of the case
 
 ```{eval-rst}
 .. autoclass:: luneor.attitude.Attitude

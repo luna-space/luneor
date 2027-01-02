@@ -162,16 +162,16 @@ variables:
         ),
         (
             "  - key: spacecraft.thrust\n    values:\n      - 15 mN\n      - 15 mN\n",
-            "a value twice",
+            "two of the values are the same",
         ),
         (
             "  - key: spacecraft.thrust\n    values:\n      - 15 mN\n"
             "  - key: spacecraft.thrust\n    values:\n      - 20 mN\n",
-            "variables: a key twice",
+            "variables: two variables have the same key",
         ),
         (
             "  - key: flight.epoch\n    values:\n      - 2027-01-01T00:00:00 TDB\n",
-            "flight.epoch varies but the law is not flown",
+            "the variable flight.epoch is a key of the flight, but the sweep does not propagate",
         ),
         (
             "  - key: spacecraft.thrust\n    values: 15 mN\n",
@@ -266,7 +266,7 @@ variables:
     out = tmp_path / "out"
     assert main(["sweep", str(path), "-o", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "Thrust and mass: 4 points, 4 converged with the target met" in printed
+    assert "Thrust and mass: 4 of 4 points converged and reached the target." in printed
     with (out / "sweep.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert [r["spacecraft.thrust [mN]"] for r in rows] == ["10.0", "10.0", "20.0", "20.0"]
@@ -304,7 +304,7 @@ variables:
     with (out / "sweep.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert [r["converged"] for r in rows] == ["False", "True"]
-    assert "1 not (see the table)" in capsys.readouterr().out
+    assert "shows the points that failed" in capsys.readouterr().out
 
 
 def test_epochs_swept_with_the_law_flown(tmp_path):

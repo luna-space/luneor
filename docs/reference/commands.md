@@ -1,17 +1,17 @@
 # The commands
 
-<!-- Made by scripts/gen_reference.py; do not edit. -->
+<!-- Made by scripts/gen_reference.py. Do not edit. -->
 
-`luneor --version` prints luneor's version and lunorbit's; `--help` after any command prints what is below.
+`luneor --version` shows the versions of luneor and lunorbit. `luneor COMMAND --help` shows the arguments of a command.
 
-| Command | What it does |
+| Command | Task |
 |---|---|
-| [`luneor check`](#luneor-check) | reads case files and reports what is wrong in them |
-| [`luneor design`](#luneor-design) | the low-thrust transfer of a design case |
-| [`luneor sweep`](#luneor-sweep) | a design case over a grid of its values |
-| [`luneor budget`](#luneor-budget) | the propellant and the time, line by line |
-| [`luneor init`](#luneor-init) | a workspace: the example case, the models and their public data |
-| [`luneor schema`](#luneor-schema) | a kind's JSON Schema, for an editor's checks |
+| [`luneor check`](#luneor-check) | Reads case files, and shows their errors |
+| [`luneor design`](#luneor-design) | Designs a low-thrust transfer |
+| [`luneor sweep`](#luneor-sweep) | Designs a transfer for many values |
+| [`luneor budget`](#luneor-budget) | Calculates the propellant and the duration of a mission |
+| [`luneor init`](#luneor-init) | Makes a folder with the example case, the models and their data |
+| [`luneor schema`](#luneor-schema) | Writes the JSON Schema of a case file, for an editor |
 
 ## `luneor check`
 
@@ -19,9 +19,9 @@
 luneor check [-h] CASE [CASE ...]
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `CASE` | case files (YAML) |
+| `CASE` | One or more case files. |
 
 ## `luneor design`
 
@@ -29,12 +29,12 @@ luneor check [-h] CASE [CASE ...]
 luneor design [-h] [-o DIR] [-q] [--diagnose] CASE
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `CASE` | a case file of kind design (YAML) |
-| `-o`, `--out` `DIR` | the results directory (default results/<case name>) |
-| `-q`, `--quiet` | without the solver's iterations as they end |
-| `--diagnose` | what holds the solve back, printed even where it converged (always where not) |
+| `CASE` | A case file with `kind: design`. |
+| `-o`, `--out` `DIR` | The folder for the results. The default is results/ and the name of the case file. |
+| `-q`, `--quiet` | Do not show the iterations of the solver. |
+| `--diagnose` | Always show the diagnosis of the last solve. Without this option, luneor shows it if the solver did not converge or the transfer does not reach its target. |
 
 ## `luneor sweep`
 
@@ -42,11 +42,11 @@ luneor design [-h] [-o DIR] [-q] [--diagnose] CASE
 luneor sweep [-h] [-o DIR] [--processes N] CASE
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `CASE` | a case file of kind sweep (YAML) |
-| `-o`, `--out` `DIR` | the results directory (default results/<case name>) |
-| `--processes` `N` | worker processes (0: one per core; default the case file's, else one per core) |
+| `CASE` | A case file with `kind: sweep`. |
+| `-o`, `--out` `DIR` | The folder for the results. The default is results/ and the name of the case file. |
+| `--processes` `N` | The number of processes. It replaces the number in the case file. With 0, luneor selects the number. |
 
 ## `luneor budget`
 
@@ -54,10 +54,10 @@ luneor sweep [-h] [-o DIR] [--processes N] CASE
 luneor budget [-h] [-o DIR] CASE
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `CASE` | a case file of kind budget (YAML) |
-| `-o`, `--out` `DIR` | the results directory (default results/<case name>) |
+| `CASE` | A case file with `kind: budget`. |
+| `-o`, `--out` `DIR` | The folder for the results. The default is results/ and the name of the case file. |
 
 ## `luneor init`
 
@@ -65,11 +65,11 @@ luneor budget [-h] [-o DIR] CASE
 luneor init [-h] [--no-data] [--refresh] [directory]
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `DIRECTORY` | the workspace (default: here) |
-| `--no-data` | fetch nothing: the ephemeris in the package alone |
-| `--refresh` | download the EOP file again |
+| `DIRECTORY` | The folder. The default is the current folder. |
+| `--no-data` | Do not download data. Copy only the ephemeris that is in the package. |
+| `--refresh` | Download the Earth orientation file again. |
 
 ## `luneor schema`
 
@@ -77,10 +77,19 @@ luneor init [-h] [--no-data] [--refresh] [directory]
 luneor schema [-h] [-o FILE] [--table] KIND
 ```
 
-| Argument | What it is |
+| Argument | Description |
 |---|---|
-| `KIND` | the kind of file (budget, design, sweep) |
-| `-o`, `--out` `FILE` | the file (default the standard output) |
-| `--table` | its table document (a form's) instead |
+| `KIND` | The kind of case file. One of: `budget`, `design`, `sweep`. |
+| `-o`, `--out` `FILE` | The file. The default is the standard output. |
+| `--table` | Write the table of the keys, from which a program can make a form. |
 
-`design`, `sweep` and `budget` exit 0 when every transfer was solved and reached its target (and a budget's propellant fits its tank), 3 when not, the results written all the same, and 2 when a file, an argument or a flight is wrong. `check` exits 1 when a file is wrong, `init` when the workspace could not be made.
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | The command was successful. |
+| 1 | `check` found an error in a file, or `init` could not copy the data files. |
+| 2 | An argument or a case file is not correct, or a design failed, or the propagation of a thrust law failed. |
+| 3 | A solver did not converge, or a transfer does not reach its target, or the propellant of a budget does not fit in the tank. |
+
+With the status 3, the command writes all its results. With the status 2, `sweep` also writes the results of all points, and `design` writes the design if only the propagation failed.

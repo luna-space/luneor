@@ -2,10 +2,23 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""A design case carried out (docs/guide/design.md): the case designed, its law flown and the
-transfer solved again in the full dynamics where the case says so, and its figures read back from
-its files. `carry_out` is the whole sequence, what `luneor design` runs; the design itself is
-`luneor.design`'s."""
+"""Do all the calculations of a design case.
+
+`carry_out` does the same steps as the command `luneor design`:
+
+- It designs the transfer.
+- If the case has a flight, it propagates the thrust law in the model of the flight.
+- If the flight has the section `resolve`, it solves the transfer again in this model.
+
+Example:
+    from luneor import design, run
+
+    outcome = run.carry_out(design.read_case("cases/gto-geo.yaml"))
+    print(outcome.transfer.summary())
+    if outcome.flight is not None:
+        print(outcome.flight.summary())
+    outcome.transfer.write("results/gto-geo", flown=outcome.flight, resolved=outcome.again)
+"""
 
 from __future__ import annotations
 
@@ -48,9 +61,17 @@ FIGURES = (
 
 @dataclass(frozen=True)
 class Outcome:
-    """A case carried out: the transfer, its law flown, the transfer solved again in the flight's
-    model (none where the case does not ask, or the target was not met), and what went wrong after
-    the design."""
+    """The results of a design case.
+
+    Attributes:
+        transfer: The designed transfer.
+        flight: The flight of the thrust law. It is `None` if the case has no flight, if the
+            transfer does not reach the target, or if the propagation failed.
+        again: The transfer that multiple shooting found in the model of the flight. It is `None` if
+            the case does not ask for it, or if there is no result.
+        error: The message of a propagation or a multiple shooting that failed. If there was no
+            error, it is `None`.
+    """
 
     transfer: design.Transfer
     flight: flown.Flown | None = None
@@ -65,10 +86,25 @@ def carry_out(
     attitudes: Callable[[attitude.PointSolve, int], None] | None = None,
     again: Callable[[Any], None] | None = None,
 ) -> Outcome:
-    """Designs a case, then flies its law and solves it again where its flight section says so.
-    `stage` hears each stage as it begins, `iterations` and `attitudes` the design's solves
-    (`design.solve`), `again` the iterations of the solve in the full dynamics. A design that fails
-    raises; a flight or a second solve that fails is the outcome's `error`."""
+    """Design a transfer, and then do the steps that the flight of the case asks for.
+
+    Arguments:
+        case: The case.
+        stage: A function that luneor calls at the start of each stage, with a text.
+        iterations: A function that luneor calls after each iteration of the design. See
+            `luneor.design.solve`.
+        attitudes: A function that luneor calls each time that the attitude at one point is
+            complete. See `luneor.design.solve`.
+        again: A function that lunorbit calls after each iteration of the multiple shooting, with a
+            `lunorbit.problem.SqpIteration`.
+
+    Returns:
+        The results. If a step after the design fails, the function does not raise an error, and
+        `Outcome.error` contains the message.
+
+    Raises:
+        luneor.design.DesignError: The design failed.
+    """
 
     def says(text: str) -> None:
         if stage is not None:
@@ -78,22 +114,33 @@ def carry_out(
     flight = transfer.case.flight
     if flight is None or not transfer.met:
         return Outcome(transfer)
-    says("flying the law in its model")
+    says("propagating the thrust law in the model of the flight")
     try:
         result = flown.fly(transfer)
     except design.DesignError as e:
-        return Outcome(transfer, error=f"the flight failed: {e}")
+        return Outcome(transfer, error=str(e))
     if flight.resolve is None:
         return Outcome(transfer, result)
     says("solving again in the full dynamics (multiple shooting)")
     try:
         return Outcome(transfer, result, resolved.resolve(transfer, progress=again))
     except design.DesignError as e:
-        return Outcome(transfer, result, error=f"solving again in the full dynamics failed: {e}")
+        return Outcome(transfer, result, error=str(e))
 
 
 def expect(document: cases.Document) -> list[tuple[str, float, str]]:
-    """What the first guess expects of a case: names, values and units, for the form beside it."""
+    """Return estimates for a case before the design.
+
+    Arguments:
+        document: The parsed case file.
+
+    Returns:
+        The name, the value and the unit of each estimate, for example the duration, the Δv and the
+        number of mesh intervals.
+
+    Raises:
+        luneor.cases.CaseError: The case has an error.
+    """
     case = design.case_of(document)
     rate, _ = design.target_drift(case)
     out: list[tuple[str, float, str]] = [
@@ -137,7 +184,15 @@ def _solving(path: Path) -> tuple[int, float] | None:
 
 
 def figures(folder: Path) -> dict[str, Any]:
-    """The figures of a design, those it has, from its files."""
+    """Return the numbers of a design from its results directory.
+
+    Arguments:
+        folder: The directory that `Transfer.write` or the command `luneor design` wrote.
+
+    Returns:
+        A dictionary with the numbers that the design has. `FIGURES` contains all the possible
+        names.
+    """
     content = json.loads((folder / TRANSFER_FILE).read_text(encoding="utf-8"))
     t = content["transfer"]
     solver = t["solver"]

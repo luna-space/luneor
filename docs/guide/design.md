@@ -1,84 +1,100 @@
-# Designing a low-thrust transfer
+# Design a transfer
 
-luneor finds the many-revolution transfer between two orbits, circular or eccentric, for a
-spacecraft with an electric engine, at the least time or at the least propellant for a given time:
-how long it takes, the Δv and the propellant, how the orbit evolves, and the thrust law that flies
-it. It is the planning answer: averaged dynamics (the mean elements over each revolution), solved in
-about a second. The law can then be flown in a model's full dynamics, and the transfer solved again
-there.
+luneor designs low-thrust transfers: an electric engine changes the orbit during many revolutions. You give the start
+orbit, the target orbit and the spacecraft. luneor calculates the fastest transfer, or the transfer with the least
+propellant for a given duration.
 
-## A first transfer
+The command `luneor design` has up to four steps:
 
-The example case is an all-electric geostationary satellite raising itself from its launcher's
-transfer orbit (250 × 35786 km at 6°) to the geostationary orbit: a tonne, 300 mN at 1600 s.
+1. It designs the transfer with averaged dynamics. This usually takes some seconds.
+2. If the case has an `attitude` section, it calculates the attitude of the spacecraft.
+3. If the case has a `flight` section, it propagates the thrust law in the full dynamics of a model.
+4. If the section `flight` contains `resolve`, it solves the transfer again in these full dynamics.
+
+| Task | Section |
+|---|---|
+| Design the example and read its results | [Design the first transfer](#design-the-first-transfer) |
+| Write your own case | [The case file](#the-case-file) |
+| Describe the start orbit and the target orbit | [The orbits](#the-orbits) |
+| Find the transfer with the least propellant | [The objective](#the-objective) |
+| Switch the engine off during a part of each revolution | [Coasts and eclipses](#coasts-and-eclipses) |
+| Keep the thrust away from the Sun line | [The Sun exclusion](#the-sun-exclusion) |
+| Select the forces of the design | [The forces](#the-forces) |
+| Limit the altitude or the inclination during the transfer | [Path constraints](#path-constraints) |
+| Calculate the attitude and the power | [The attitude](#the-attitude) |
+| Examine the design in the full dynamics | [Propagate the thrust law](#propagate-the-thrust-law) |
+| Reach the target in the full dynamics | [Solve the transfer again in the full dynamics](#solve-the-transfer-again-in-the-full-dynamics) |
+| Design a transfer about the Moon | [Transfers about the Moon](#transfers-about-the-moon) |
+| Use luneor from a Python program | [Use luneor from Python](#use-luneor-from-python) |
+| Find why the solver does not converge | [If the solver does not converge](#if-the-solver-does-not-converge) |
+
+## Design the first transfer
+
+The example `cases/gto-geo.yaml` is a satellite with an electric engine. It starts in a geostationary transfer orbit
+(GTO) of 250 km × 35786 km with an inclination of 6 degrees. It goes to the geostationary orbit (GEO). The satellite
+has a mass of 1000 kg, a thrust of 300 mN and a specific impulse of 1600 s.
 
 ```bash
 luneor design cases/gto-geo.yaml
 ```
 
 ```
-solving on 45 intervals
+Solve: 45 intervals
  iter        objective  infeasible  stationary      step     alpha  regularised  H  evals     time
     0   6.55738178e+06    6.61e+06    1.30e+00  1.12e+00  1.0000 h     1.32e-02  *      2    0.12 s
     1   6.58194595e+06    2.23e+08    8.15e+01  3.31e-01  1.0000 h     1.00e+00  *      3    0.17 s
   ...
-    9   7.00061654e+06    6.29e+04    1.52e-03  7.12e-04  1.0000 h     0.00e+00  *     14    0.62 s
    10   7.00065016e+06    1.16e+02    2.76e-06  1.75e-06  1.0000 h     0.00e+00        15    0.63 s
    11   7.00065023e+06    9.65e-04    2.19e-11  0.00e+00  0.0000       0.00e+00        15    0.63 s
 
-GTO to GEO: 81.026 days, Δv 2173.018 m/s, propellant 129.329 kg, 115.3 revolutions; the engine off
-in eclipses; a 24396.1 -> 42164.1 km, e 0.7283 -> 0.0000, i 6.000 -> 0.000 deg; converged in 11
-iterations on 45 intervals
-flown in point mass and J2 with the Earth's shadow (built in): 114 revolutions; the last against
-the design a +2438.2 m, e +4.83e-04, i +7.81e-03 deg; the orbit reached against the target
-a +104967.5 m, e +1.57e-03, i +8.59e-03 deg; the engine off in the shadow by its own switch, on
-96.6% of the time
+GTO to GEO: 81.026 days, Δv 2173.018 m/s, propellant 129.329 kg, 115.3 revolutions.
+Start orbit: a 24396.1 km, e 0.7283, i 6.000 deg.
+End orbit: a 42164.1 km, e 0.0000, i 0.000 deg.
+The engine is off in eclipses.
+The solver converged in 11 iterations on 45 intervals.
+
+Propagation in point mass and J2 with the Earth's shadow (built in): 114 revolutions.
+The last revolution minus the design: a +2438.2 m, e +4.83e-04, i +7.81e-03 deg.
+The end orbit minus the target: a +104967.5 m, e +1.57e-03, i +8.59e-03 deg.
+The engine is off in the shadow. It is on for 96.6% of the time.
 results: results/gto-geo/ (report.html, transfer.json, history.csv, law.csv, iterations.csv, thrust.csv, flight.csv)
 ```
 
-Open `results/gto-geo/report.html` in a browser: the numbers, the case, the mean elements and the
-mass in time, the thrust law, and the law flown (below). It works offline and follows the system's
-light or dark theme.
+The output has these parts:
 
-## The solver's log, and what holds a solve back
+- **The log of the solver**, with one line for each iteration. [The log of the solver](#the-log-of-the-solver)
+  explains the columns. The option `-q` removes the log.
+- **The summary of the design**: the duration, the Δv, the propellant and the change of the orbit. Before you use
+  these numbers, make sure that the summary says "The solver converged" and not "did NOT converge".
+- **The summary of the propagation**: the differences between the full dynamics and the design. [Propagate the thrust
+  law](#propagate-the-thrust-law) explains them.
+- **The folder with the results.**
 
-While it solves, the command prints the log of the solver,
-[LUNOPT](https://github.com/luna-space/lunopt)'s sparse SQP (lunorbit carries
-it), a row an iteration (as IPOPT and WORHP do):
+Then open `results/gto-geo/report.html` in a browser. The report shows the numbers, the case, the orbit and the mass
+during the transfer, the thrust law and the propagation. You can read it without a network. [The files of the
+results](#the-files-of-the-results) describes the other files.
 
-| Column | What it is |
+The exit status is 0 if the design converged and reaches the target. It is 3 if the design does not. It is 2 if the
+case has an error or if a calculation failed.
+
+### Terms
+
+| Term | Meaning |
 |---|---|
-| `objective` | the duration in seconds (the least time), or the final mass over the start's, negated (the least propellant) |
-| `infeasible` | the largest constraint's violation over its tolerance: 1 or less is met |
-| `stationary` | how far the point is from optimal (the objective's gradient against the constraints', relative): 1e-6 or less is |
-| `step`, `alpha` | the step's length in the unknowns' scales, and the share of it the line search took (the last row has none); after `alpha`, how the filter line search took the step: `f` for the objective, `h` for the violation |
-| `regularised` | what was added to the Hessian: the inertia correction, or the trust region shortening the step |
-| `H` | `*`: the Hessian evaluated anew at the point the step reached |
-| `evals`, `time` | the evaluations of the constraints so far, and the seconds since the solve began |
+| Mean elements | The averages of the osculating elements over the revolution before and the revolution after an epoch |
+| Averaged dynamics | The rates of the mean elements, averaged over each revolution |
+| Thrust law | The direction of the thrust at each point of each revolution. Five numbers, the costates, set it. |
+| Costate node | One of the epochs at which the thrust law gives the costates. The costates are linear in time between the nodes. |
+| Thrust fraction | The part of the time of each revolution with the engine on |
+| Thrust arc, coast | The parts of a revolution with the engine on and with the engine off |
+| Sun line | The line from the spacecraft to the Sun |
+| Design | The result of the first step: the thrust law, the duration and the mean elements during the transfer |
 
-A row that ends with `restoration` is an iteration of the feasibility restoration (the solver
-lowering the violation alone, where its steps no longer did); `fallback`, of the feasibility fallback
-(a solve that did not converge, looking for a point that meets the target). Each refinement of the
-mesh is another solve under its own heading. `-q` leaves the log out.
-
-Where a solve does not converge or does not meet the target, the command then prints what holds it
-back at its last point (`--diagnose` prints it every time): the constraints by family (`simpson` and
-`hermite` the dynamics over the intervals, `a`, `f`, `g`, `h`, `k`, `tan2_half_i` the target),
-the worst violation and the highest **price** of each (|λ| × the tolerance: the objective's change
-were the target eased by its tolerance; the highest prices are the prohibitive constraints); the
-unknowns by family (`y.p` … `y.m` the states at the points, `w` the law's nodes, `duration`, a
-`fraction`), those held at a bound and those whose stationarity fails most; the constraints'
-Jacobian's rank and any dependent constraints; unknowns nothing depends on. A solve that stopped
-has no multipliers of its own, so the least-squares ones stand in.
+"Node" alone is the ascending node of an orbit.
 
 ## The case file
 
-YAML in block style; orbits are **mean** elements. A value with a dimension carries its unit, as
-in lunorbit's own files: `apogee_altitude: 35786 km`, `inclination: 6 deg`, `thrust: 300 mN`. Any
-unit of the same dimension will do (`35786000 m`, `0.105 rad`, `0.3 N`, `25 min`): the symbols are `m`,
-`cm`, `mm`, `km`, `au`; `s`, `min`, `h`, `d`; `kg`, `g`; `N`, `mN`, `kN`; `rad`, `deg`. A value
-without its unit, or in a unit of another dimension, is an error. The eccentricity and the
-settings are plain numbers.
+A case file is a YAML file in block style:
 
 ```yaml
 kind: design
@@ -103,177 +119,53 @@ flight:
   true_longitude: 0 deg
 ```
 
-| Key | Meaning | Default |
-|---|---|---|
-| `kind` | `design` | required |
-| `name` | the transfer's name in the results | the file's name |
-| `body` | the body the transfer is about: `earth` or `moon` (below, "About the Moon") | `earth` |
-| `start.altitude` | a circle's mean altitude above the equatorial radius | one of the three ways |
-| `start.semi_major_axis` with `start.eccentricity` | the semi-major axis and the eccentricity (0 by default) | |
-| `start.perigee_altitude` with `start.apogee_altitude` | an ellipse by its altitudes, such as a GTO of 250 × 35786 km | |
-| `start.inclination` | inclination | required |
-| `start.node`, `start.argument_of_perigee` | node (RAAN) and argument of perigee; the node may be `free` (below) | 0 deg |
-| `start.epoch` | the transfer's start (TDB): where the Sun and the Moon are; the flight starts there too | the flight's, or 2027-01-01T00:00:00 TDB |
-| `target.altitude`, or `target.semi_major_axis` with `target.eccentricity`, or `target.perigee_altitude` with `target.apogee_altitude` | the target's orbit, as for the start | one of the three ways |
-| `target.inclination` | inclination | required |
-| `target.altitude`, `.semi_major_axis`, `.eccentricity`, `.inclination` as `free` or a range | the design chooses it: `free`, or a mapping of `min` and `max` (either may be left out); beside `altitude`, an `eccentricity` free or in a range (the altitude then the mean one, a − R) | given |
-| `target.argument_of_perigee` | where the target's perigee is in its plane | free |
-| `target.node` | the target plane's node at the start (`free`: as left out) | free |
-| `target.drift` | `j2`: the given node moves at the target orbit's J2 rate, as the plane does; `none`: fixed | `j2` |
-| `target.tolerances.semi_major_axis`, `.eccentricity`, `.inclination` | how close counts as arrived | 1 m, 1e-6, 1e-6 rad |
-| `spacecraft.mass`, `.thrust`, `.specific_impulse` | the mass at the start, the constant thrust and specific impulse (a time) | required |
-| `operations.thrust_fraction` | the share of each revolution's time the engine thrusts, a percentage (`80 %`); with `eclipses: coast` the share of the time in the light | `100 %` |
-| `operations.coasts` | where the coasts go: `nodes` (thrust arcs centred on the nodes) or `effectivity` (where the thrust does least) | `nodes` |
-| `operations.thrust_fraction_min`, `.thrust_fraction_max` | the bounds of a free fraction (below) | `5 %`, `95 %` |
-| `operations.eclipses` | `coast` in the Earth's shadow, the engine off, or `thrust` through it (below) | `coast` |
-| `operations.sun_exclusion` | the thrust's line held at least this angle off the Sun's, either way, wherever the engine thrusts (`10 deg`; below) | none |
-| `objective.minimise` | `time` (the fastest, at `thrust_fraction`) or `propellant` (the least, for a given duration) | `time` |
-| `objective.duration` | with `propellant`: the duration, kept | |
-| `objective.fraction` | with `propellant`: one per law node (`nodes`), evolving along the transfer, or `one` for the transfer, free within the bounds | `nodes` |
-| `forces.j2` | J2's secular rates (the node and the perigee turn) | true |
-| `forces.j3` | J3, averaged over each revolution: the eccentricity's forcing that the frozen eccentricity balances | false |
-| `forces.drag.cd`, `.area` | drag averaged over each revolution: the spacecraft's c_D and area | none |
-| `forces.drag.reference_height`, `.reference_density`, `.scale_height` | the exponential atmosphere, rotating with the Earth (the full model's by default) | 500 km, 6.967e-13 kg/m^3, 63.822 km |
-| `forces.sun`, `forces.moon` | the Sun and the Moon, averaged over each revolution at their places by lunorbit's low-precision series (the Sun within 0.01°, the Moon within 0.07° of DE432s) | false |
-| `forces.earth` | about the Moon: the Earth, averaged as the Sun is (`forces.moon` is the Moon's pull about the Earth) | false |
-| `path.perigee_altitude`, `.apogee_altitude`, `.semi_major_axis`, `.eccentricity`, `.inclination` | path constraints: each a `min`, a `max` or both, held along the whole transfer (below) | none |
-| `settings.nodes` | the thrust law's nodes in time (its freedom) | 10 |
-| `settings.intervals` | the collocation's mesh, a multiple of nodes − 1 | chosen (below) |
-| `settings.refine` | refine the mesh until the answer is accurate | true |
-| `settings.mesh_tolerances.semi_major_axis`, `.eccentricity`, `.inclination` | how close the law flown by an integrator must arrive to the collocation's end before the mesh is refined | `100 m`, `1e-5`, `0.001 deg` |
-| `settings.samples` | points over a revolution in the averaging | 64; 256 with coasts |
-| `settings.switch_width` | the coasts' switch smoothed over this share of its score's spread | 0.05 |
-| `settings.threads` | threads for the evaluations (0: every core) | 0 |
-| `settings.device` | where the collocation's points' partials and curvature are computed: `cpu` (the threads) or `gpu` (a CUDA device with a driver for CUDA 13). Every transfer (coasts, eclipses, a Sun exclusion, the least propellant) but the attitude designed with it (`attitude.option: joint`), which takes continuous thrust alone there; `gpu` where lunorbit has no CUDA or the machine no device is refused. The KKT system, the line search, the law flown and the attitude's profile stay on the CPU | `cpu` |
-| `settings.max_iterations` | the solver's limit, each solve's (the transfer's, and each design point's attitude in the profile) | 200 |
-| `settings.time_limit` | each solve's time limit (`10 min`; the transfer's, the joint solve's, each design point's attitude in the profile); the solver then answers with the best point it met that meets the target, the summary saying so | none |
-| `settings.place_rounds` | with a Sun exclusion, the rounds of places added where the thrust crosses into it between the places it is held at (the law's nodes first; below); 0: the nodes alone | 12 |
-| `flight.model` | where the law is flown: `j2` (the point mass and J2, built in), a lunorbit model file or a universe document (required about the Moon), relative to the case file | `j2` |
-| `flight.epoch` | the start, in TDB | 2027-01-01T00:00:00 TDB |
-| `flight.dynamics` | where `flight.model` is a universe document: its dynamics that is the model | its first about the body |
-| `flight.axes` | where `flight.model` is a universe document: its axes that are the transfer's frame, taken at the start (about the Moon refused: the Moon's equator at the start) | its equator of the body |
-| `flight.true_longitude` | where on the start orbit the thrust starts (node + argument of perigee + true anomaly) | 0 deg |
-| `flight.resolve` | the design solved again in the flight's model (below, "Solved again in the full dynamics"); the bare key its defaults | none |
-| `flight.resolve.segment` | the shooting segments' length | 1 d |
-| `flight.resolve.stages` | the target approached in that many steps from where the design's law arrives in the flight's model | 8 |
-| `flight.resolve.max_iterations` | the solver's limit | 200 |
-| `flight.resolve.time_limit` | its time limit; it then answers with the best point met that meets the target | none |
-| `flight.resolve.tolerance` | the flights' integrator tolerance, relative and absolute | 1e-11 |
+Write the unit with each value that has one. A value without its unit is an error. You can use all units of the same
+type, for example `0.3 N` for `300 mN`:
 
-Without a `flight` section the law is not flown.
+| Type | Units |
+|---|---|
+| Length | `m`, `cm`, `mm`, `km`, `au` |
+| Duration | `s`, `min`, `h`, `d` |
+| Mass | `kg`, `g` |
+| Force | `N`, `mN`, `kN` |
+| Angle | `rad`, `deg` |
 
-**Path constraints** bound the orbit along the whole transfer, not only at its
-ends:
+Three sections are necessary: `start`, `target` and `spacecraft`. The reference lists all keys of each section, with
+their units, defaults and limits:
 
-```yaml
-path:
-  perigee_altitude:
-    min: 250 km
-  apogee_altitude:
-    max: 45000 km
-```
+| Section | Content |
+|---|---|
+| [`start`](../reference/design.md#start) | The start orbit and the epoch of the start |
+| [`target`](../reference/design.md#target) | The target orbit and its tolerances |
+| [`spacecraft`](../reference/design.md#spacecraft) | The mass at the start, the thrust and the specific impulse. The thrust and the specific impulse are constant. |
+| [`operations`](../reference/design.md#operations) | When the engine is on |
+| [`objective`](../reference/design.md#objective) | What the design minimises |
+| [`forces`](../reference/design.md#forces) | The forces of the averaged dynamics |
+| [`path`](../reference/design.md#path) | Limits for the orbit during the transfer |
+| [`attitude`](../reference/design.md#attitude) | The attitude of the spacecraft |
+| [`flight`](../reference/design.md#flight) | The propagation in the full dynamics |
+| [`settings`](../reference/design.md#settings) | The mesh, the solver, the threads and the GPU |
 
-keeps GTO to GEO's perigee at 250 km or above and its apogee at 45000 km or below; through the
-shadow the fastest transfer's apogee otherwise climbs to 48469 km on the way, and held below
-45000 km it takes 0.29 days longer. Each bound holds at every point of the mesh (an inequality the solver keeps), and the
-mesh is refined until it also holds between the points within the mesh tolerances (`100 m` for the
-altitudes and the semi-major axis); the summary and `transfer.json`'s `path` say how far it went
-beyond between them. The bounds are on the mean elements: the osculating perigee dips below the mean
-one by the short-period terms (kilometres in LEO under J2), so a floor against the atmosphere
-carries that margin. The radii take the eccentricity rounded up at the circle (by 1e-6), so both
-bounds hold with a few metres to spare there.
+There are also three keys outside the sections:
 
-**The attitude**: the thrust along the body's +Z, the solar array turning
-about the body's Y, and the body's rate and acceleration limited on each axis:
+- `kind` is always `design`.
+- `name` is the name of the transfer in the results. The default is the name of the file.
+- `body` is the central body, `earth` or `moon`. The default is `earth`.
 
-```yaml
-attitude:
-  option: profile              # or joint
-  rate_limit: 0.5 deg/s
-  acceleration_limit: 0.01 deg/s^2
-  intervals: 128               # the attitude's intervals a revolution
-  points: 121                  # the design points kept for the views
-  power_weight: 1              # joint only
-```
+An unknown key is an error, and luneor proposes the nearest correct key. To find all errors of your files without a
+calculation, use `luneor check cases/*.yaml`.
 
-`profile` flies each averaged revolution in attitude after the design: +Z on the law, the array
-turned for the most power within the limits (the yaw steering where the limits allow it). `joint`
-designs the transfer and every point's attitude together, the limits changing the law where the
-body cannot follow it (GTO to GEO at 0.04 deg/s takes 23 minutes longer than its transfer alone),
-and reports the transfer alone's duration beside its own. The Sun is the low-precision series' at
-each point's time from `start.epoch`. Every key is optional; the section absent, no attitude.
+## The orbits
 
-**With coasts** (a thrust fraction below 100 %, a free one, `operations.eclipses: coast`, a Sun
-exclusion) both options hold +Z on the law wherever the engine thrusts and leave it free where it
-coasts, back on the law before the thrust starts. "Thrusts" means the design's smoothed thrust at
-one half or more (the smooth switch stands for an engine that is on or off, and one half is where
-it switches); +Z is free from two of the switch's widths further into a coast, so that GTO's short
-eclipses free it too. The summary says how far +Z leaves the law on the coasts; `attitude.json`
-has each node's thrust weight and `attitude.csv` each point's `coast_pointing_rad` and
-`coasting_share` (of the revolution's time).
+All orbits are in mean elements. You can give the size and the shape of the start orbit and of the target orbit in
+three ways:
 
-**A law the body cannot follow**. With +Z on the law, the body's thrust axis turns as the law's
-direction does, and with limits of `rate_limit` an axis it turns at 1.41 times that at the most.
-A profile point asks more than that in one of two ways: the law turns faster with the engine on,
-or a coast is too short for the slew from the direction at its start to the direction at its end.
-No attitude within the limits exists then, and the point is not solved: it is answered at once,
-its stop `infeasible`, its record `refused`, with what the law asks, where, and what the body
-reaches (`attitude.json`'s `solve.demand`, `attitude.csv`'s `asked_deg_s`, `reach_deg_s` and
-`asked_across_coast`; the command line's line for the point; the summary counts them). Every
-point's record has what it asks, refused or not. The cure is a faster body, `joint` (which
-changes the law where the body cannot follow it), or a design whose law turns more slowly. The
-answer at once is given wherever the law asks for more than the body reaches, without a margin. A
-point not refused is not thereby feasible: the acceleration limit can still be what stops it, and
-that is the solve's to find.
+- `altitude`, for a circular orbit
+- `perigee_altitude` and `apogee_altitude`
+- `semi_major_axis` and `eccentricity`. The default eccentricity is 0.
 
-The attitude's accelerations are linear between the points of its mesh
-(`attitude.intervals` a revolution), +Z is on the law at those points and within a small cone of it
-between them: the summary's and `attitude.json`'s `pointing_rad` is the angle at the points (zero
-to rounding), `midpoint_pointing_rad` the largest between them (0.05 rad at 16 intervals, 0.003 at
-32, a thousandth of a radian from 43 on). The mesh is 128 intervals a revolution by default: on GTO to GEO two revolutions near
-day 91 could not be solved on 64 and the joint solve took 116 iterations and 406 s, on 128 four
-and 45 s. It is the attitude's own mesh: the averaging's points a revolution (`settings.samples`)
-are another, which it leaves as they are.
-
-With `profile` each kept point's revolution is a solve of its own (lunorbit's SQP, the objective the
-power lost over the revolution), the points over `settings.threads`. `luneor design` prints
-a line for each as it ends (its day, iterations, evaluations, the answer's infeasibility, the last
-stationarity, the power, the time and why it stopped), the summary counts the solves and their
-iterations and says how many did not converge, and the results keep each solve's record and its
-iterations (`attitude.csv`, `attitude.json`, `attitude_iterations.csv`). `joint` is one solve with
-the transfer: its iterations are the design's (`iterations.csv`).
-
-**The target's elements free or in a range.** Its altitude (or semi-major
-axis), eccentricity and inclination can each be left to the design:
-
-```yaml
-target:
-  semi_major_axis: 42164.137 km
-  eccentricity:
-    max: 0.05
-  inclination: 0 deg
-```
-
-arrives at GEO's semi-major axis on the equator with any eccentricity up to 0.05: 3.3 days sooner
-than a circle from the GTO of `cases/gto-geo.yaml` at full thrust. A range holding the start's value
-asks nothing of that element; one out of reach is met at its nearer edge. With a node given and
-the inclination free, only the plane's direction is held; with an argument of perigee given and the
-eccentricity free, only the perigee's direction. A free element's J2 drift and the estimates take
-the start's value (within the range).
-
-**The start's node free** (`start.node: free`): the design chooses it, the node the launcher should
-deliver the spacecraft into. The start is then a boundary like the target: its a, e, i and mass
-held, its node one more unknown, found in the same solve where the transfer meets the target's
-plane drifted to the arrival. A note gives the node, and `Transfer.start_node_free` says it was
-found. Without a target node every start node costs the same (J2, J3 and the drag turn every plane
-about the pole alike; the Sun and the Moon make it differ, though little), and the tool takes 0°.
-
-A misspelt key is an error, not a default. A key of the first files, with its unit in its name
-(`altitude_km: 500`), is refused with its new line (`altitude: 500 km`). In Python the names
-still carry the units (`design.Orbit(a_km=...)`, below): there the value is a plain number.
-`luneor check cases/*.yaml` reads files without designing them.
-
-A circular orbit is given by its altitude alone:
+The altitudes are above the equatorial radius of the body. This example goes from one circular orbit to a different
+one:
 
 ```yaml
 start:
@@ -285,83 +177,67 @@ target:
   inclination: 53.5 deg
 ```
 
-**Coasts: a thrust fraction.** Most electric orbit raising does not thrust all the time: room is
-left in every revolution for station passes and the rest. `operations.thrust_fraction: 80 %`
-keeps the engine on for 80 % of each revolution's time:
+`start.epoch` gives the epoch of the start, in TDB. It sets the positions of the Sun, the Moon and the Earth. Without
+this key, luneor uses `flight.epoch`, or 2027-01-01T00:00:00 TDB if the case has no flight. If you give the two
+epochs, they must be equal.
+
+### Free values of the target
+
+The position of the spacecraft on the target orbit is always free. The ascending node and the argument of perigee are
+free if you do not give them.
+
+The altitude or the semi-major axis, the eccentricity and the inclination can be `free`, or in a range with `min`,
+`max` or both:
 
 ```yaml
-operations:
-  thrust_fraction: 80 %
-  coasts: effectivity
-  eclipses: thrust
+target:
+  semi_major_axis: 42164.137 km
+  eccentricity:
+    max: 0.05
+  inclination: 0 deg
 ```
 
-```
-GTO to GEO: 88.669 days, Δv 1955.592 m/s, propellant 117.180 kg, 133.9 revolutions;
-thrust 80 % of each revolution (1/2 arcs, the coasts where least effective); a 24396.1 -> 42164.1 km, ...
-```
+With this target, the transfer of the example can end with an eccentricity up to 0.05. If the engine also stays on in
+eclipses, this transfer is 3.3 days shorter than the transfer to a circular orbit.
 
-`coasts: effectivity` puts the coasts wherever the thrust does least, the optimal placement.
-Against the engine on throughout (79.266 days and 2202.119 m/s, through the shadow) the transfer
-takes 1.12 times as long, not 1 / 0.8, on 11 % less Δv: what is left out is each revolution's
-least effective fifth. With `coasts: nodes` the thrust comes in two arcs a revolution centred on
-the orbit's nodes, the coasts at the antinodes, where a turn gains least. That is the placement
-for near-circular orbits, where `effectivity` makes the solver struggle for little (on a
-near-circular raise with a 0.5° turn it costs 0.0011 m/s less than the nodes), and a transfer
-then takes about 1 / 0.8 of the time. On an eccentric orbit take `effectivity`: GTO to GEO at 80
-% does not converge with the coasts at the nodes. The report draws the thrust over a revolution,
-and `thrust.csv` has it. The switch between thrust and coast is smoothed over a few degrees so
-that the design stays differentiable; flown (below), each arc starts and stops where the switch
-crosses one half, at the true position on the orbit.
+If you give `altitude` together with a free eccentricity, the altitude is the semi-major axis minus the equatorial
+radius.
 
-**Eclipses.** By default the engine is off in the Earth's shadow (`operations.eclipses: coast`;
-`thrust` keeps it on through the shadow). The design takes the Sun where it is at the start's
-epoch (`start.epoch`) and keeps the thrust on the lit part of each revolution. The shadow is a
-cylinder behind the Earth, its edge smoothed over about one of the 256 points a revolution (256
-is the default with eclipses). The shadow's share comes within 0.001 of a revolution of the exact
-cylinder's, except within a degree or two of the angle where the orbit only grazes the shadow.
-The thrust fraction is then the share of the time in the light: the part of the orbit in the
-shadow is left out first, and the coasts are placed in what remains. The example case coasts in
-the shadow: 81.026 days against 79.266 through it, on 1.3 % less Δv (2173.018 against 2202.119
-m/s). With a thrust fraction too:
+### The ascending node of the target
 
-```yaml
-operations:
-  thrust_fraction: 80 %
-  coasts: effectivity
-  eclipses: coast
-```
+J2 turns the plane of an orbit. For example, the node of an orbit at 1000 km with an inclination of 53.1 degrees moves
+by 3.59 degrees each day. `target.node` is the node of the target at the start of the transfer. `target.drift` sets
+its motion during the transfer:
 
-```
-GTO to GEO: 90.979 days, Δv 1928.293 m/s, propellant 115.643 kg, 139.1 revolutions;
-thrust 80 % of the time in the light (1/2/3 arcs, the coasts where least effective); the engine off in eclipses; ...
-```
+- `j2` is the default: the node moves at the J2 rate of the target orbit. This rate is 0 if `forces.j2` is `false`.
+- `none`: the node does not move.
 
-A flight with eclipses is off in its model's own shadow, penumbra included: a model file's
-`solar_radiation_pressure` term with the Earth among its occulters (`models/full.yaml`), or the
-built-in `j2` model, which then takes the Earth's shadow from DE432s's Sun (`data/de432s.bsp`,
-which comes with the package).
+If the altitude, the eccentricity or the inclination of the target is not one given value, the rate uses the value of
+the start orbit. If this value is outside the range, the rate uses the nearest limit of the range.
 
-**The Sun's line.** `operations.sun_exclusion: 10 deg` holds the thrust's line at least 10 degrees off the Sun's,
-towards the Sun or away from it, wherever the engine thrusts: yaw steering, which turns the solar array's axis across
-the thrust and the Sun, is singular there, and some platforms keep the Sun off their thrusters. The engine stays on: the
-design shapes its law so that over every mesh point's revolution, and at places inside each interval, its direction
-keeps the angle (a path constraint, a smooth maximum over the revolution's points, 256 by default with it). Raising a
-circle with the Sun 3 degrees off its plane, the law tilts out of the plane where it passes the Sun: 33 minutes longer
-than without the constraint, where coasting through the Sun's line took 5.4 hours. The tool designs the transfer without
-the constraint first and starts from its law. A law must have the nodes to turn around the Sun's line: GTO to GEO from
-2027-01-01 cannot with 4 nodes (the summary's notes say so) and can with 10, 2.9 hours longer. The constraint is held
-first at the law's nodes, then the tool looks between them (at sixteenths of every mesh interval) and adds a place
-wherever the thrust's line crosses into the angle, and solves again, for up to `settings.place_rounds` rounds (12): a
-GTO's stretch of near-radial thrust, where the law turns fast through the Sun's line, gets places where it needs them.
-Held everywhere from the start, a GTO to GEO at 15 degrees stalled infeasible; from its 16 nodes it took 8 rounds, 58
-places and 21 seconds. The summary's notes say how many places and rounds it took, and `transfer.json`'s `path` what is
-left between them (`sun_exclusion`, degrees). The flight in dynamics flies the law.
+### The ascending node of the start
 
-**Two objectives: a fixed arrival, or a free one.** By default the design is the fastest at the
-operations' thrust fraction, and the arrival falls where it falls. `objective: minimise: propellant`
-keeps a given duration instead and frees the fraction: the least propellant that still arrives
-then. GTO to GEO in 100 days, through the shadow:
+If the launcher can deliver the spacecraft to any node, set `start.node: free` and give `target.node`. The solver then
+finds the best node of the start orbit. A note in the report gives this node.
+
+If the target has no given node, all start nodes have almost the same cost. luneor then uses a node of 0 degrees and
+adds a note.
+
+### The argument of perigee
+
+If the start orbit is circular and the target is eccentric, all arguments of perigee of the target have the same cost.
+luneor then uses 0 degrees and adds a note. If you want a different value, set `target.argument_of_perigee`.
+
+## The objective
+
+There are two objectives:
+
+| `objective.minimise` | You give | The solver finds |
+|---|---|---|
+| `time` (the default) | The thrust fraction. The default is 100 %. | The fastest transfer |
+| `propellant` | The duration | The thrust fraction and the transfer with the least propellant |
+
+This example finds the transfer from the GTO to GEO with the least propellant in 100 days:
 
 ```yaml
 operations:
@@ -373,36 +249,416 @@ objective:
   fraction: one
 ```
 
-thrusts 65.9 % of each revolution and takes 108.860 kg, 22.1 kg less than the fastest transfer's
-130.943 kg in 79.266 days. With `fraction: nodes` the fraction is free at each law node, linear
-between, and evolves for the most final mass: here 80.3 % falling to 71.5 %, another 0.72 kg less.
-In 300 days at 100 mN, GTO to GEO thrusts 82 % of each revolution at the start, 56 % around day 230
-and 73 % at the end, 0.73 kg less propellant than one fraction throughout. These are the two ways
-to plan again after a disturbance: keep the arrival and change the fraction, or keep the fraction
-and let the arrival slip.
+`objective.fraction` sets how the thrust fraction can change during the transfer:
 
-**A target plane that drifts.** A plane is not fixed in space: J2 turns its node, 3.59° a day at
-1000 km and 53.1°. A `target.node` is the plane's at the start, and by default (`drift: j2`) the
-design meets it where it will be at the arrival; `drift: none` holds it fixed. An arrival later
-meets the plane further on, and a plane that is not where the transfer arrives of itself costs
-thrust out of the plane.
+- `nodes` is the default: one fraction for each costate node. The fraction is linear in time between the nodes.
+- `one`: one fraction for the full transfer.
 
-**The target's free elements.** The phase is always free. The node is free unless given (an
-equatorial target has none). The argument of perigee is free unless given. From a circular start
-every argument of perigee of an eccentric target costs the same (J2 turns the perigee uniformly),
-so the optimum is a circle of points no solver settles on: the tool takes 0° and says so in the
-report's notes. Give it where it matters (`target.argument_of_perigee`).
+These are the results for the example, with the engine on in eclipses:
 
-## From Python
+| Objective | Duration | Thrust fraction | Propellant |
+|---|---|---|---|
+| `time` | 79.266 days | 100 % | 130.943 kg |
+| `propellant`, `fraction: one` | 100 days | 65.9 % | 108.860 kg |
+| `propellant`, `fraction: nodes` | 100 days | 80.3 % at the start, 71.5 % at the end | 108.141 kg |
 
-The same tool as a library. A case is built from plain values, `fastest` designs it, and the
-transfer has its numbers, its history as arrays, its law and its files:
+`operations.thrust_fraction_min` and `operations.thrust_fraction_max` limit a free fraction. Their defaults are 5 %
+and 95 %.
+
+If you plan a transfer again after a problem in flight, you can use the two objectives. With `propellant`, the epoch
+of the arrival stays the same and the fraction changes. With `time`, the fraction stays the same and the arrival
+moves.
+
+## Coasts and eclipses
+
+### The thrust fraction
+
+The engine often cannot be on all the time, for example because of contacts with a ground station.
+`operations.thrust_fraction` sets the part of the time of each revolution with the engine on:
+
+```yaml
+operations:
+  thrust_fraction: 80 %
+  coasts: effectivity
+  eclipses: thrust
+```
+
+`operations.coasts` sets where the coasts are:
+
+| `coasts` | Position of the coasts | Use it for |
+|---|---|---|
+| `nodes` (the default) | Halfway between the nodes. Each revolution has two thrust arcs, with their centres at the ascending node and the descending node. | Almost circular orbits |
+| `effectivity` | Where the thrust has the smallest effect on the transfer | Eccentric orbits |
+
+Select the option that agrees with your orbit:
+
+- With `nodes`, the transfer from the GTO to GEO with a fraction of 80 % does not reach the target.
+- With `effectivity`, the solver can have problems with almost circular orbits, and the advantage is very small there.
+
+The coasts do not increase the duration by the same factor on all orbits. On an almost circular orbit, a fraction of
+80 % increases the duration by a factor of approximately 1 / 0.8 = 1.25. On an eccentric orbit, the factor is smaller,
+because the coasts are where the thrust has a small effect. The table below shows the example.
+
+### Eclipses
+
+`operations.eclipses` sets what the engine does in the shadow of the body:
+
+- `coast` is the default: the engine is off in the shadow. The thrust fraction is then the part of the time in the
+  light.
+- `thrust`: the engine stays on in the shadow.
+
+These are the results for the transfer from the GTO to GEO, with `coasts: effectivity`:
+
+| Thrust fraction | `eclipses` | Duration | Δv | Propellant |
+|---|---|---|---|---|
+| 100 % | `thrust` | 79.266 days | 2202.119 m/s | 130.943 kg |
+| 100 % | `coast` | 81.026 days | 2173.018 m/s | 129.329 kg |
+| 80 % | `thrust` | 88.669 days | 1955.592 m/s | 117.180 kg |
+| 80 % | `coast` | 90.979 days | 1928.293 m/s | 115.643 kg |
+
+The shadow of the design is a cylinder behind the body. The design finds the part of each revolution in the shadow
+with an error of less than 0.001 of a revolution. The error is larger if the orbit only touches the edge of the
+shadow.
+
+The design switches the engine smoothly, in a few degrees of the orbit, because the solver uses derivatives. The
+report and the file `thrust.csv` show the thrust during a revolution.
+
+## The Sun exclusion
+
+Some spacecraft must not point a thruster to the Sun. Also, a spacecraft that keeps its solar array on the Sun must
+turn very fast when the thrust goes near the Sun line. `operations.sun_exclusion` sets a minimum angle between the
+thrust and the Sun line:
+
+```yaml
+operations:
+  sun_exclusion: 10 deg
+```
+
+- The angle can be from 0 to 60 degrees. The default is 0, which sets no limit.
+- The limit applies to a thrust to the Sun and to a thrust away from the Sun.
+- The engine stays on. The solver changes the thrust law to keep the angle.
+
+With 10 degrees, the example takes 16 minutes longer than without the limit.
+
+luneor applies the limit in rounds:
+
+1. It designs the transfer without the limit, for the first guess.
+2. It applies the limit at the costate nodes and solves again.
+3. It looks for the places between the nodes at which the thrust violates the limit.
+4. It adds these places and solves again. `settings.place_rounds` sets the maximum number of these rounds, and the
+   default is 12.
+
+The notes of the report give the number of places and rounds. `transfer.json` contains the largest violation between
+the places, in degrees.
+
+The thrust law must have sufficient costate nodes to go around the Sun line. If the transfer does not reach the
+target, increase `settings.nodes`.
+
+## The forces
+
+The averaged dynamics always include the gravity of the body as a point mass. The section `forces` adds other forces:
+
+| Key | Force | Default |
+|---|---|---|
+| `j2` | The secular effect of J2: the node and the perigee turn | `true` |
+| `j3` | J3, which changes the eccentricity | `false` |
+| `drag` | Drag in an exponential atmosphere that rotates with the Earth | Not included |
+| `sun` | The gravity of the Sun | `false` |
+| `moon` | The gravity of the Moon, for a transfer about the Earth | `false` |
+| `earth` | The gravity of the Earth, for a transfer about the Moon | `false` |
+
+The positions of the Sun and the Moon come from analytical series. Their differences from the ephemeris DE432s are
+less than 0.01 degrees for the Sun and 0.07 degrees for the Moon.
+
+The drag needs the drag coefficient and the area of the spacecraft:
+
+```yaml
+forces:
+  j3: true
+  drag:
+    cd: 2.2
+    area: 10 m^2
+```
+
+The default atmosphere is that of the file `models/full.yaml`. On an orbit at 500 km during five days, the decrease of
+the semi-major axis agrees with a propagation to 0.6 %. The eccentricity agrees to 4e-7.
+
+## Path constraints
+
+The section `path` limits the mean elements during the full transfer:
+
+```yaml
+path:
+  perigee_altitude:
+    min: 250 km
+  apogee_altitude:
+    max: 45000 km
+```
+
+You can limit `perigee_altitude`, `apogee_altitude`, `semi_major_axis`, `eccentricity` and `inclination`. Give `min`,
+`max` or both for each.
+
+For example, the apogee of the fastest transfer from the GTO to GEO increases to 48469 km if the engine stays on in
+eclipses. With the limit of 45000 km, this transfer takes 0.29 days longer.
+
+- The solver satisfies each limit at all points of the mesh. Between the points, luneor makes the mesh finer until the
+  limits also hold within `settings.mesh_tolerances`. The default is 100 m for the altitudes. The summary and
+  `transfer.json` give the largest violation between the points.
+- The limits apply to the mean elements. The osculating perigee can be some kilometres lower in a low Earth orbit. If
+  the limit protects the spacecraft from the atmosphere, add a margin.
+
+## The attitude
+
+The section `attitude` adds the attitude of the spacecraft. luneor uses this model of the spacecraft:
+
+- The thrust has the direction of the +Z axis of the body.
+- The solar array rotates about the Y axis of the body.
+- The angular rate and the angular acceleration about each body axis have a limit.
+
+luneor finds the attitude that follows the thrust law and gives the most power from the solar array.
+
+```yaml
+attitude:
+  option: profile                     # or: joint
+  rate_limit: 0.5 deg/s
+  acceleration_limit: 0.01 deg/s^2
+  intervals: 128                      # mesh intervals for each revolution
+  points: 121                         # points of the transfer in the results
+```
+
+These values are the defaults, and all the keys are optional. There are two options:
+
+| `option` | What luneor does | Use it |
+|---|---|---|
+| `profile` | It designs the transfer first. Then it solves the attitude during one revolution at each point. | To find the power, and to examine if the spacecraft can follow the thrust law |
+| `joint` | It solves the transfer and the attitude together. The limits change the thrust law where the spacecraft cannot follow it. | If `profile` shows that the spacecraft cannot follow the thrust law |
+
+With `joint`, `power_weight` sets the weight of the lost power in the objective. Its default is 1. The summary also
+gives the duration of the transfer without the attitude, so you can see the cost of the limits.
+
+During a coast, +Z is free. +Z must be on the thrust law again before the engine starts. In the design, "the engine is
+on" means that the smooth thrust is half of the full thrust or more.
+
+### If the spacecraft cannot follow the thrust law
+
+When the engine is on, the +Z axis must turn with the direction of the thrust. During a coast, it must turn from the
+last direction before the coast to the first direction after the coast. The maximum rate of the +Z axis is 1.41 times
+`rate_limit`, when two body axes turn at their limits.
+
+If the thrust law turns faster than this rate, no attitude is possible. With `profile`, luneor does not start the
+solver for this point. The results then contain:
+
+- the stop `infeasible` and the value `refused`
+- the necessary rate, the maximum rate of the spacecraft, and where the turn occurs (`asked_deg_s`, `reach_deg_s` and
+  `asked_across_coast` in `attitude.csv`).
+
+You can use one of these solutions:
+
+- a higher `rate_limit`
+- `option: joint`
+- a case with a thrust law that turns more slowly.
+
+If luneor starts the solver for a point, a solution is not guaranteed. The limit of the acceleration can also prevent
+a solution.
+
+### The accuracy of the attitude
+
++Z is exactly on the thrust law at the points of the attitude mesh. Between the points, the angle from the thrust law
+depends on `attitude.intervals`:
+
+| `intervals` | Largest angle between the points |
+|---|---|
+| 16 | 0.05 rad |
+| 32 | 0.003 rad |
+| 43 or more | 0.001 rad |
+
+A small number of intervals can also prevent convergence. Use the default of 128 if you do not have a reason to change
+it.
+
+## Propagate the thrust law
+
+The averaged dynamics do not contain all effects. With a `flight` section, luneor propagates the thrust law in the
+full dynamics of a model. The result shows how good the design is:
+
+```yaml
+flight:
+  model: j2
+  epoch: 2027-01-01T00:00:00 TDB
+  true_longitude: 0 deg
+```
+
+| Key | Meaning |
+|---|---|
+| `model` | `j2` is the built-in model: the gravity of the Earth as a point mass with J2. You can also give a model file or a universe document of lunorbit. The path is relative to the case file. |
+| `epoch` | The epoch of the start, in TDB |
+| `true_longitude` | The position on the orbit at which the transfer starts: the node plus the argument of perigee plus the true anomaly |
+| `dynamics`, `axes` | If `model` is a universe document, the names of its dynamics and of its axes. The defaults are the first dynamics about the body, and the equator of the body at the start. |
+| `resolve` | See [Solve the transfer again in the full dynamics](#solve-the-transfer-again-in-the-full-dynamics) |
+
+If the design does not reach the target, luneor does not propagate the thrust law. The flight must have a minimum of
+two revolutions.
+
+### Read the differences
+
+luneor starts with the osculating state that has the mean elements of the start orbit. It propagates the transfer with
+the thrust law, and it calculates the mean elements of each revolution. The summary then gives two comparisons.
+
+**The last revolution and the design.** This difference shows the effects that the averaged dynamics do not include.
+In the example, the semi-major axis has a difference of 2.4 km after an increase of 17768 km. With `models/full.yaml`,
+the Sun and the Moon cause differences of tens of kilometres and approximately 0.1 degrees, if the design does not
+include them.
+
+**The orbit after the end of the thrust and the target.** This difference is usually larger, because the thrust also
+causes variations in each revolution. The design does not select the position in the last revolution at which the
+thrust stops. In GEO, a thrust of 300 mN on 1000 kg changes the semi-major axis by up to approximately 130 km in one
+revolution. For this reason, the semi-major axis of the example is 105 km larger than the target.
+
+To remove these differences, [solve the transfer again](#solve-the-transfer-again-in-the-full-dynamics).
+
+### Eclipses in the propagation
+
+If `operations.eclipses` is `coast`, the model must contain the shadow:
+
+- The built-in model contains the shadow of the Earth. It uses the position of the Sun from the ephemeris DE432s,
+  which is in the package.
+- A model file must have the force `solar_radiation_pressure`, with the Earth in its `occulters`. `models/full.yaml`
+  has it.
+
+The engine switches in one of two ways:
+
+| Case | The engine | The mass |
+|---|---|---|
+| The eclipses are the only coasts | It is fully on or fully off. It is off if less than half of the Sun is visible. | The mass that this engine uses |
+| The case also has a thrust fraction less than 100 % or a free fraction | It follows the smooth switch of the design | The mass of the design |
+
+### Use the full model
+
+The file `models/full.yaml` contains these forces for a transfer about the Earth:
+
+- the gravity field EIGEN-5C to degree and order 70
+- the Moon and the Sun
+- drag in an exponential atmosphere
+- the radiation pressure of the Sun, with the shadow of the Earth
+- solid tides.
+
+Do these steps to use it:
+
+1. Get its public data files. `luneor init` downloads them into a new folder. In a copy of the repository, run
+   `python3 scripts/fetch_data.py`.
+2. Copy the file, and set the areas and the coefficients of your spacecraft. The values in the file are only examples.
+   You do not have to set the mass and the span, because luneor takes them from the case.
+3. Set `flight.model: ../models/full.yaml` in the case, or the path of your copy.
+4. Add the same forces to the section `forces` of the case: `j3: true`, `sun: true`, `moon: true` and `drag`. Then the
+   design includes these effects too. In the file, the drag coefficient is `cd` multiplied by the parameter `Cd`. This
+   is 2.2, with an area of 10 m².
+
+The file of the Earth orientation contains predictions for approximately one year after its download. For a later
+flight, get a new file: `luneor init --refresh`, or `python3 scripts/fetch_data.py --refresh` in a copy of the
+repository.
+
+## Solve the transfer again in the full dynamics
+
+`flight.resolve` finds the fastest transfer in the full dynamics of the model. Use it if you need a transfer that
+reaches the target exactly in these dynamics:
+
+```yaml
+flight:
+  model: ../models/full.yaml
+  resolve:
+    segment: 1 d
+    stages: 8
+    time_limit: 30 min
+```
+
+All keys of `resolve` are optional, and [the reference](../reference/design.md#resolve) lists them. To use the
+defaults, write `resolve:` with no keys.
+
+luneor uses multiple shooting: it divides the transfer into segments of the duration `segment`, and lunorbit
+propagates each segment. The solver changes the thrust law, the duration and the states between the segments. The
+design is the first guess.
+
+The thrust law of the design arrives at a distance from the target in the full dynamics. For this reason, the solver
+goes to the target in steps. `stages` is the number of these steps. Then it minimises the duration.
+
+At the `time_limit`, the solver stops. The result is then the best point that reaches the target.
+
+The summary compares the duration, the propellant and the thrust law with those of the design. The solver often
+reaches the target but does not fully converge. Then the summary contains "the target met, not optimal". The duration
+can then be some minutes longer than the optimum.
+
+The calculation time depends on the transfer and on the model:
+
+- A transfer from 500 km to 560 km in four days with J2 takes some seconds.
+- A transfer of some months with a gravity field of degree 20 takes tens of minutes.
+
+Multiple shooting supports these cases only:
+
+- the fastest transfer, with one thrust fraction
+- `operations.coasts: nodes`, if the thrust fraction is less than 100 %
+- a target without free elements or ranges for the size, the eccentricity and the inclination
+- no path constraints and no Sun exclusion.
+
+For other cases, luneor does the design and the propagation, writes their results and gives an error.
+
+If the case has eclipses and a thrust fraction less than 100 %, the transfer takes longer than the design. In the
+design, the fraction is a part of the time in the light. In multiple shooting, it is a part of the full revolution.
+
+If the design selected the node of the start or an argument of perigee of 0 degrees, the solver can change these
+values again.
+
+## Transfers about the Moon
+
+Set `body: moon` to design a transfer about the Moon. `flight.model` must then be a universe document of lunorbit with
+dynamics about the Moon, for example `models/moon.yaml`:
+
+```yaml
+kind: design
+name: Lunar transfer
+body: moon
+start:
+  altitude: 3000 km
+  inclination: 90 deg
+target:
+  altitude: 200 km
+  inclination: 90 deg
+spacecraft:
+  mass: 1000 kg
+  thrust: 200 mN
+  specific_impulse: 1600 s
+forces:
+  sun: true
+  earth: true
+flight:
+  model: ../models/moon.yaml
+  epoch: 2027-01-01T00:00:00 TDB
+```
+
+`luneor init` downloads the public data of this file.
+
+These points are different from a transfer about the Earth:
+
+- The gravitational parameter, the radius, J2 and J3 come from the gravity field of the universe document. In
+  `models/moon.yaml`, this is the field GL1800F. The altitudes are above its reference radius of 1738 km.
+- The axes are those of the equator of the Moon at the start. You cannot use `flight.axes`.
+- You can use the forces `sun` and `earth`. You cannot use `moon` and `drag`.
+- If `operations.eclipses` is `coast`, the engine is off in the shadow of the Moon.
+
+The averaged dynamics are good only if the thrust is small compared with the gravity of the Moon. When the engine
+starts, the orbit gets an eccentricity of approximately 2F/(mg). F is the thrust, m is the mass and g is the local
+gravity. The design does not include this eccentricity, and on an inclined orbit the gravity of the Earth then
+increases it. If it is more than 0.005 at the highest point of the start orbit, luneor adds a note. Then [solve the
+transfer again](#solve-the-transfer-again-in-the-full-dynamics) in the full dynamics, or use a lower start orbit.
+
+## Use luneor from Python
+
+The module `luneor.design` has the same functions as the command. This example designs the first transfer with the
+engine on in eclipses:
 
 ```python
 from luneor import design
 
 case = design.Case(
-    name="GTO to GEO, through the shadow",
+    name="GTO to GEO, with thrust in eclipses",
     start=design.Orbit.from_altitudes(
         perigee_altitude_km=250,
         apogee_altitude_km=35786,
@@ -411,36 +667,36 @@ case = design.Case(
     ),
     target=design.Target(a_km=42164.137, inclination_deg=0.0),
     spacecraft=design.Spacecraft(mass_kg=1000, thrust_mn=300, isp_s=1600),
-    operations=design.Operations(eclipses="thrust"),  # the default coasts in the shadow
+    operations=design.Operations(eclipses="thrust"),
 )
 transfer = design.fastest(case)
 
+# Make sure that the design is an optimum and reaches the target.
+assert transfer.converged and transfer.met
 print(transfer.summary())
 print(f"{transfer.duration_days:.2f} days, {transfer.delta_v_m_s:.2f} m/s")
-assert transfer.converged and transfer.met
 
-h = transfer.history  # numpy arrays at the collocation's points
+# The history contains numpy arrays with one value for each point of the mesh.
+h = transfer.history
 print(f"i from {h.inclination_deg[0]:.2f} to {h.inclination_deg[-1]:.2f} deg")
 
-last = transfer.solves[-1]  # the solver's log: each solve's iterations
-print(design.Iteration.HEADING)
-print("\n".join(row.line() for row in last.iterations))
-d = transfer.diagnosis  # what holds the last solve back, at its last point
-assert not d.violated and d.rank == d.constraints
-print(d.priced[0]["name"], d.priced[0]["price"])  # the most expensive target
-
-transfer.write(output / "gto-geo")  # report.html, transfer.json, history.csv, law.csv
+# Write the report and the data files.
+transfer.write(output / "gto-geo")
 ```
 
-A circle is `design.Orbit.circular(altitude_km=500, inclination_deg=53, node_deg=30)`, and a
-circular target `design.Target.circular(altitude_km=1000, inclination_deg=53.5)`; between two
-circles the transfer also has Edelbaum's Δv (`transfer.edelbaum_delta_v_m_s`), which the optimum
-beats.
-`design.read_case(path)` reads a case file into the same `Case`. Every type is a frozen dataclass:
-`dataclasses.replace(case, spacecraft=...)` makes another case (`sweeps-and-budgets.md` has the
-sweeps).
+In Python, the values are plain numbers and the names contain the units: `a_km`, `thrust_mn`.
 
-With coasts, the thrust's profile over a revolution comes with the transfer:
+| Function | Use |
+|---|---|
+| `design.read_case(path)` | To read a case file into a `Case` |
+| `design.fastest(case)` | To design the fastest transfer |
+| `design.solve(case)` | To design the transfer for the objective of the case |
+| `design.Orbit.circular(...)`, `design.Target.circular(...)` | To describe circular orbits by their altitude |
+
+If the start and the target are circular, `transfer.edelbaum_delta_v_m_s` contains the Δv of Edelbaum's transfer, for
+a comparison.
+
+A case does not change after you make it. Use `dataclasses.replace` to make a different case:
 
 ```python
 import dataclasses
@@ -450,206 +706,178 @@ from luneor import design
 coasting = dataclasses.replace(
     design.read_case("cases/gto-geo.yaml"),
     operations=design.Operations(thrust_fraction=0.8, coasts="effectivity", eclipses="thrust"),
-    flight=None,  # the design alone
+    flight=None,  # the design only
 )
 t = design.fastest(coasting)
-print(t.summary())
-print(t.thrust.arcs)  # the arcs a revolution at the start, the middle and the end
 assert t.converged and t.met
+print(t.summary())
+print(t.thrust.arcs)  # the number of thrust arcs at the start, in the middle and at the end
 ```
 
-## The law flown
-
-The design is made on averaged dynamics. With a `flight` section the tool also flies the law in a
-model of the forces, from the start orbit to the end of the transfer, and reports what that
-reaches:
-
-```yaml
-flight:
-  model: j2
-  epoch: 2027-01-01T00:00:00 TDB
-  true_longitude: 0 deg
-```
-
-```
-flown in point mass and J2 with the Earth's shadow (built in): 114 revolutions; the last against
-the design a +2438.2 m, e +4.83e-04, i +7.81e-03 deg; the orbit reached against the target
-a +104967.5 m, e +1.57e-03, i +8.59e-03 deg; the engine off in the shadow by its own switch, on
-96.6% of the time
-```
-
-- **The start:** the osculating state whose mean elements are the case's start, at the true
-  longitude given. Mean elements are averages of the osculating elements over a revolution either
-  side, computed by propagating the model (no theory: any eccentricity, any inclination, the
-  model's own forces). The osculating state comes from them by a fixed-point iteration, three or
-  four rounds. The report gives that state; `transfer.json` has it in ICRF.
-- **The flight:** the law's thrust on throughout, its direction from the osculating orbit, in the
-  axes of the Earth's equator at the start (ICRF's for the built-in J2, whose pole is ICRF's z).
-- **Flight − design:** the flight's mean elements at each revolution against the design's. This
-  is what the averaged dynamics leave out: the example ends 2.4 km off a 17768 km raise on J2; in
-  the full model the Sun and the Moon move it by tens of km and a tenth of a degree.
-- **The orbit reached:** the mean elements of the orbit coasting after the thrust stops, against
-  the target and against the design's end. They also carry the thrust's own short-period terms
-  at the point where it stops, which the averaged design does not place. At GEO, 300 mN on a tonne
-  swings `a` by up to about 130 km within a revolution, and the example reaches GEO 105 km high.
-  Starting the thrust has the same effect, smaller (tangential thrust's forced eccentricity).
-  Solving the transfer again in the full dynamics (below) closes this.
-
-**The full model:** `models/full.yaml` has the forces of lunorbit's precise orbit determination:
-- EIGEN-5C to 70 × 70;
-- the Moon and the Sun;
-- drag in an exponential atmosphere;
-- the Sun's radiation pressure with the Earth's shadow;
-- solid tides.
-
-Its data are public. DE432s comes with the package; the others (the IERS tables, the Earth's
-orientation, EIGEN-5C) are fetched from their publishers into `data/`, by `luneor init` in a
-workspace, or in a checkout by:
-
-```bash
-python3 scripts/fetch_data.py             # again with --refresh for a newer EOP file
-```
-
-Then set `model: ../models/full.yaml` in the case (the path is relative to the case file). The tool sets the model's
-span to the flight, and its spacecraft mass to the case's. The drag and radiation areas and coefficients in the file are
-placeholders: copy the file and set your spacecraft's. For the design to expect what the flight meets, give the case's
-`forces` the same drag (`drag: cd: 1, area: 10 m^2` for the file as it is) and `j3: true`: lunorbit averages both over
-each revolution. Against a flight in the zonal field with the same drag, five days at 500 km, the averaged decay is
-within 0.6 % and the eccentricity within 4e-7. The Earth's orientation file reaches about a year past its download: a
-later flight needs a newer one.
-
-From Python, `flown.fly` flies a designed transfer where its case's `flight` says:
+`flown.fly` propagates the thrust law in the model of the flight:
 
 ```python
 from luneor import design, flown
 
-case = design.read_case("cases/gto-geo.yaml")  # its flight: the built-in J2, with the shadow
+case = design.read_case("cases/gto-geo.yaml")
 transfer = design.fastest(case)
 result = flown.fly(transfer)
-
 print(result.summary())
-a, e, i = result.last()  # the flight against the design at the last revolution: m, -, deg
-assert abs(a) < 1e-3 * 17768e3  # within a thousandth of the raise
+
+# The differences from the design at the last revolution: a [m], e, i [deg].
+a, e, i = result.last()
+assert abs(a) < 1e-3 * 17768e3  # less than 0.1 % of the change of the semi-major axis
 print(result.reached_minus_target())
 
-transfer.write(output / "gto-geo-flown", flown=result)  # adds flight.csv and the report's section
+transfer.write(output / "gto-geo-flown", flown=result)
 ```
 
-## Solved again in the full dynamics
+`run.carry_out(case)` does all the steps of the command `luneor design`. [The API](../api/README.md) describes all the
+modules. To design many cases, see [Sweeps and budgets](sweeps-and-budgets.md).
 
-The law flown shows what the averaging leaves out; `flight.resolve` asks for the transfer the
-flight's model wants. The design is the first guess of a multiple shooting in that model: the
-unknowns are the law's nodes, the duration and each segment end's state, the segments are flown
-by the integrator with the thrust's arcs exact, and the arrival's coasting mean meets the target.
-A real gravity field moves the design's arrival off the target (one raise in a 20 x 20 field: a
-mean eccentricity of 0.0030 for 0.0016), so the target is approached in `stages` from there, each
-stage solved for the target alone, then the fastest from the last one. A start node the design
-chose is free again, and so is an argument of perigee it took as 0° (from a circle every perigee
-costs the averaged design the same; in a real field, J3's frozen eccentricity among it, they do
-not).
+## The settings of the solver
 
-```yaml
-flight:
-  model: models/full.yaml
-  resolve:
-    segment: 1 d
-    stages: 8
-    time_limit: 30 min
-```
+The defaults are good for most cases. These are the important keys of the section `settings`:
 
-The summary, the report's section and `transfer.json`'s `resolved` give the verdict, the duration and the propellant
-against the design's, how far each law node turned from the design's, the stages and the arrival;
-`resolved_iterations.csv` the solver's log. For now the shooting takes the fastest transfer at the case's thrust
-fraction, the coasts at the nodes, a target without ranges and no path constraints or Sun exclusion; another case is
-refused before anything is solved again. Its solver is LUNOPT's limited-memory BFGS: it meets the target in a few
-iterations a stage and may end "feasible, not optimal" on the last minutes of the duration. A small raise on J2 (500 km
-to 560 km, four days) takes seconds; a raise of months in a 20 x 20 model tens of minutes (an iteration about 3 s on
-four threads).
+| Key | Meaning | Default |
+|---|---|---|
+| `nodes` | The number of costate nodes. With more nodes, the thrust law can change faster. | 10 |
+| `intervals` | The number of mesh intervals. It must be a multiple of `nodes` - 1. | luneor selects it |
+| `refine` | If the mesh is not accurate, double the intervals and solve again, a maximum of three times | `true` |
+| `mesh_tolerances` | The permitted error of the mesh | 100 m, 1e-5, 0.001 deg |
+| `samples` | The number of points in each revolution for the averages | 64, or 256 with coasts, eclipses or a Sun exclusion |
+| `threads` | The number of CPU threads. 0 uses all the cores. | 0 |
+| `device` | `cpu`, or `gpu` for an NVIDIA GPU | `cpu` |
+| `max_iterations` | The maximum number of iterations of each solve | 200 |
+| `time_limit` | The time limit of each solve, for example `10 min` | No limit |
 
-With `operations.eclipses: coast` the engine is off where less than
-half the Sun's disc is seen, an exact switch: the flight's model must have the Earth's shadow (the
-built-in `j2` has it), and the summary says the share of the time the engine is on. A thrust
-fraction below 100 % with eclipses is the share of the time in the light in the design and of the
-revolution in the shooting, so the shooting has the engine on less and arrives later than its
-design. A law that coasts in the shadow alone (eclipses as coasts, the thrust fraction 100 %) is
-flown with the engine's own switch too, so the flight's mass is what the engine burns in the light;
-with a fraction below 100 % the flight keeps the design's switch and its mass the design's.
+**The mesh.** luneor selects approximately one interval for two days, and a minimum of four intervals between two
+costate nodes. After each solve, it propagates the thrust law in the averaged dynamics with an integrator. The
+difference at the end is the error of the mesh. The report shows it in the row "Accuracy". When the number of
+intervals doubles, the error decreases by a factor of 16.
 
-## About the Moon
+**The time limit.** At the limit, the solver stops after the current iteration. The result is the best point that
+reaches the target, if there is one. The summary tells you that the time limit stopped the solver.
 
-`body: moon` designs a transfer about the Moon. The Moon's gm, radius, J2 and J3 are the flight's:
-`flight.model` is a universe document with dynamics about the Moon and their gravity field
-(GL1800F in `models/moon.yaml`, whose public data `luneor init` fetches), and `flight.dynamics`
-names them where the universe has several. The radius is the field's reference radius (GL1800F's
-1738 km), which the altitudes are above. The transfer's frame is the Moon's equator at the start
-(the pole of the field's principal axes, x ICRF's x turned onto that equator), the design's and
-the flight's alike. `forces.sun` and `forces.earth` add the Sun's and the Earth's pull, averaged
-over each revolution at their places by lunorbit's low-precision series; with `eclipses: coast`
-the engine is off in the Moon's shadow. A target below the start is a spiral down.
+**The GPU.** With `device: gpu`, lunorbit calculates the derivatives of the collocation on the GPU. The other
+calculations stay on the CPU. You must have lunorbit with CUDA, which is the usual build from PyPI, and a driver for
+CUDA 13. If they are not available, luneor gives an error. With `attitude.option: joint`, the GPU supports only
+continuous thrust: no coasts, no eclipses with `coast`, and the objective `time`.
 
-The averaged design holds where the engine is a small share of the Moon's gravity: switched on,
-the thrust leaves the orbit an eccentricity of about 2F/(mg), which the average does not hold and
-which the Earth's pull then grows on an inclined orbit. A design whose start has more than 0.005
-of it at its apolune says so in its notes. `flight.resolve` solves the design again in the
-flight's model, which takes this out, with the field beyond J3 and the Earth's motion over a
-revolution.
+## The log of the solver
 
-## The results
+lunorbit contains [LUNOPT](https://github.com/luna-space/lunopt), the solver for the optimisation. Each line of the
+log is one iteration:
 
-| File | What it holds |
+| Column | Meaning |
 |---|---|
-| `report.html` | the report: the numbers, the case, the solve, charts of the mean elements and the mass in time, the thrust law (chart and table) |
-| `transfer.json` | the case, the numbers (duration, Δv, propellant, revolutions, Edelbaum's Δv), the solver's report, the accuracy, the law, the end state; and the provenance: this package's and lunorbit's versions, the case file and its SHA-256 |
-| `history.csv` | `t_days, a_km, e, inclination_deg, node_deg, argument_of_perigee_deg, perigee_altitude_km, apogee_altitude_km, mass_kg` at the collocation's points (the node empty where the orbit is equatorial, the argument of perigee also where it is circular) |
-| `law.csv` | `t_days` and the unit costates `lambda_lnp, lambda_f, lambda_g, lambda_h, lambda_k` at the nodes |
-| `iterations.csv` | the solver's log: `solve` (which of the design's solves), `iteration`, `value` (the objective in the case's terms: days, or the final mass in kg), `objective`, `infeasibility`, `stationarity`, `step`, `alpha`, `taken` (`f` or `h`), `regularisation`, `hessian` (1: evaluated anew), `evaluations`, `seconds`, `mode` (`restoration`, `fallback` or empty); `transfer.json`'s `solver` has each solve's label and outcome (`stop`: `converged`, `feasible`, `time`, `iterations`, `stalled` or `infeasible`) and the last one's `diagnosis` |
-| `attitude.json`, `attitude.csv` | with an `attitude` section: each kept point's day, elements, mean power, the largest rate and acceleration, +Z's angle from the law, and with `profile` its solve's record (`stop`, `iterations`, `evaluations`, `seconds`, the answer's `infeasibility`, the last `stationarity`); the JSON (the GUI's attitude view) also each revolution's yaw flown against yaw steering's, rates, accelerations, power, positions and body axes at its points; `transfer.json`'s `attitude` the summary |
-| `attitude_iterations.csv` | with `attitude.option: profile`: each point's solve's log, `point` (its place among the kept points, from 0), `index` (the design point), then `iteration` to `mode` as in `iterations.csv` (the objective the power lost over the revolution) |
-| `flight.csv` | with the law flown: `t_days, a_flown_km, a_designed_km, e_flown, e_designed, inclination_flown_deg, inclination_designed_deg, mass_kg` at each revolution of the flight; `transfer.json` then has `flight` (the model, the frame, the start's osculating state, the orbit reached, its differences from the target and the design's end) |
-| `resolved_iterations.csv` | with `flight.resolve`: the multiple shooting's log, `iteration, objective, infeasibility, stationarity, step, alpha, taken, evaluations, seconds`; `transfer.json` then has `resolved` (the settings, the verdict, the duration and propellant against the design's, the stages, the arrival, the law's nodes and the design's) |
+| `iter` | The number of the iteration |
+| `objective` | The duration in seconds. With the objective `propellant`, it is the final mass divided by the initial mass, with a negative sign. |
+| `infeasible` | The largest violation of a constraint, divided by its tolerance. If it is 1 or less, the point satisfies all constraints. |
+| `stationary` | The relative error of the conditions for an optimum. If it is 1e-6 or less, the point is optimal. |
+| `step` | The length of the step, in the scales of the free values |
+| `alpha` | The part of the step that the solver used. The letter after it shows why the solver accepted the step: `f` for a better objective, `h` for a smaller violation. |
+| `regularised` | The value that the solver added to the Hessian |
+| `H` | `*` if the solver calculated a new Hessian after the step |
+| `evals` | The number of evaluations of the constraints |
+| `time` | The time from the start of the solve |
 
-## How it works
+A line can end with one of these words:
 
-- **The dynamics** are averaged over each revolution: the rates of the mean equinoctial elements
-  (Gauss's equations) under the thrust, integrated over the orbit by 64 points (256 with coasts),
-  with J2's secular rates. With a thrust fraction below one, a switch over the revolution turns
-  the thrust off where the points score least (cos² of the argument of latitude for `nodes`, the
-  law's effectivity for `effectivity`), its threshold set so that the thrust is on for the
-  fraction of the revolution's time.
-- **The thrust law** points along the primer vector of five costates, given at nodes uniform in
-  time and linear between them; on each orbit the direction varies with the position, which is why
-  the optimum beats Edelbaum's constant-yaw transfer. The law is part of the answer: it is what the
-  commanded weeks will follow.
-- **The transcription** is Hermite–Simpson collocation of the averaged state on a mesh (fourth order), which lunorbit
-  builds with its exact derivatives. The problem is solved for the least time by
-  [LUNOPT](https://github.com/luna-space/lunopt)'s sparse SQP (an exact Hessian, an interior point on the bounds, a
-  trust region), which comes with lunorbit.
-- **The mesh** is chosen from the duration the expected Δv suggests (Edelbaum's for a and i, with
-  about 0.65 v Δe for the eccentricity; about two days an interval, at least four per node
-  interval). Then the law is flown by an adaptive integrator and compared with
-  the collocation's end; if they differ by more than the mesh tolerances (100 m in a, 1e-5 in e,
-  0.001° in i: far below what the averaged model misses by against a flight in a full model), the
-  mesh is doubled (up to three times), the finer solve starting from the coarser one's law. The
-  report's "Accuracy" row is that comparison. The error falls sixteenfold a doubling: a 139-day
-  transfer on 72 intervals is 15 s and 0.04 g from its limit.
-- **The revolutions** are the Keplerian mean motion integrated over the transfer.
+- `restoration`: the solver only decreases the violation of the constraints in this iteration.
+- `fallback`: the solve did not converge, and the solver looks for a point that reaches the target.
 
-The equations, their sources and how well the averaged dynamics follow a flight are on lunorbit's page
-[Low-thrust transfers](https://github.com/luna-space/lunorbit/blob/main/docs/methods/low-thrust.md).
+A design can have more than one solve, for example on a finer mesh. Each solve starts with a line such as
+`Solve: 90 intervals`.
 
-## Limits, for now
+With `attitude.option: profile`, the log then has one line for each point of the attitude. With `flight.resolve`, it
+also shows the iterations of the multiple shooting.
 
-- The design is the planning answer, on averaged dynamics: the law flown and the transfer solved
-  again in the flight's model show what the average leaves out (for GTO to GEO, the Sun and the Moon
-  most). Thrust-free windows at given times (a station pass in the schedule) are not there.
-- The law flown ends where the design ends: where in the last revolution the thrust stops is not
-  chosen (above); the transfer solved again chooses it.
-- Solving again in the full dynamics takes the fastest transfer at the case's thrust fraction, the
-  coasts at the nodes, a target without ranges and no path constraints or Sun exclusion (above).
-- Path constraints on the mean elements, and the Sun's line (above); none on the law's turn rate.
-- Orbits about the Earth or the Moon; about the Moon the start where the engine is a small
-  share of the gravity (above).
-- `converged` false means the solver stopped before the optimality test: the transfer reaches the
-  target (if `met`) but is not proven an optimum. The command line exits with 3 and the report says
-  so.
-- Linux on x86_64 and Python 3.12 or later, as lunorbit's wheel.
+## If the solver does not converge
+
+Read the summary first. It shows one of these results:
+
+| The summary contains | Meaning |
+|---|---|
+| "The solver converged" | The transfer is an optimum and reaches the target |
+| "The time limit stopped the solver" | The transfer reaches the target, but the time limit stopped the solver before the optimum |
+| "The solver did NOT converge" | The transfer reaches the target, but it is not an optimum |
+| "The transfer does NOT reach the target" | Do not use the numbers |
+
+Then try these solutions:
+
+1. Make sure that the coasts agree with the orbit: `effectivity` for an eccentric orbit, `nodes` for an almost
+   circular orbit.
+2. If the thrust law must turn fast, increase `settings.nodes`.
+3. Remove the path constraints, the Sun exclusion or the attitude, and add them again one at a time.
+4. If the solver reached the maximum number of iterations, increase `settings.max_iterations`.
+
+If the solve did not converge, the command also prints a diagnosis. To print it each time, use the option
+`--diagnose`. The diagnosis describes the last point of the solver:
+
+- **The constraints**, in groups: `simpson` and `hermite` are the averaged dynamics on the intervals. `a`, `f`, `g`,
+  `h`, `k` and `tan2_half_i` are the target. For each group, it shows the largest violation and the highest price.
+- **The price** of a constraint: the change of the objective if the target moves by its tolerance. The constraints
+  with the highest prices are the most difficult.
+- **The free values**, in groups: `y.p` to `y.m` are the states at the mesh points, and `w` is the thrust law. The
+  other groups are `duration` and `fraction`. The diagnosis shows the values that are at a limit, and the values that
+  are farthest from an optimum.
+- **The rank** of the constraints: if it is less than their number, some constraints depend on others.
+
+## The files of the results
+
+`luneor design` writes these files to `results/` and the name of the case file. The option `-o` sets a different
+folder.
+
+| File | Content |
+|---|---|
+| `report.html` | The report with its charts |
+| `transfer.json` | The case, the results, the solves, the accuracy of the mesh and the thrust law. It also contains the versions of luneor and lunorbit and the SHA-256 checksum of the case file. |
+| `history.csv` | The mean elements, the altitudes of the perigee and the apogee, and the mass at the points of the mesh |
+| `law.csv` | The thrust law: the five costates at each costate node |
+| `iterations.csv` | The log of the solver |
+| `thrust.csv` | The thrust during one revolution at the start, in the middle and at the end, as a part of the full thrust. luneor writes this file if the case has coasts, eclipses or a Sun exclusion. |
+| `attitude.csv` | With `attitude`: the power, the rates, the accelerations, the angle from the thrust law and the solve, for each point |
+| `attitude.json` | With `attitude`: the same data, and the attitude during the revolution at each point |
+| `attitude_iterations.csv` | With `attitude.option: profile`: the log of the solver for each point |
+| `flight.csv` | With `flight`: the mean elements of the propagation and of the design, and the mass, for each revolution |
+| `resolved_iterations.csv` | With `flight.resolve`: the log of the multiple shooting |
+
+The names of the columns contain the units, for example `a_km` and `t_days`. In `history.csv`, the node is empty if
+the orbit is equatorial. The argument of perigee is empty if the orbit is equatorial or circular.
+
+`transfer.json` also contains the results of the propagation in `flight` and of the multiple shooting in `resolved`.
+`transfer.solver` gives the reason why each solve stopped, in `stop`:
+
+| `stop` | Meaning |
+|---|---|
+| `converged` | The solver found an optimum |
+| `feasible` | The solve did not converge. The result is the best point that reaches the target. |
+| `time` | The solve reached the time limit |
+| `iterations` | The solve reached the maximum number of iterations |
+| `stalled` | The solver found no better point |
+| `infeasible` | The solver found no point that satisfies the constraints |
+
+## The method
+
+1. **The averaged dynamics.** lunorbit averages the rates of the mean equinoctial elements over each revolution. It
+   adds the effects of J2 and of the other forces.
+2. **The thrust law.** The direction of the thrust comes from the five costates and the position on the orbit. So it
+   changes during each revolution. For this reason, the optimum needs less Δv than Edelbaum's transfer. In Edelbaum's
+   transfer, the size of the yaw angle is constant during a revolution.
+3. **The optimisation.** lunorbit changes the design into an optimisation problem with Hermite-Simpson collocation,
+   which has an error of fourth order. LUNOPT solves the problem with exact second derivatives.
+4. **The first guess.** luneor calculates the expected duration from the Δv of a simple formula. This duration also
+   sets the first mesh.
+
+The page [Low-thrust transfers](https://github.com/luna-space/lunorbit/blob/main/docs/methods/low-thrust.md) of
+lunorbit gives the equations, the references and the accuracy of the averaged dynamics.
+
+## Limits
+
+- The design uses averaged dynamics. To know the differences, propagate the thrust law. To reach the target exactly,
+  solve the transfer again in the full dynamics.
+- You cannot give intervals without thrust at fixed epochs, for example for a contact with a station.
+- You cannot limit the rate at which the thrust law turns, other than with `attitude.option: joint`.
+- The central body must be the Earth or the Moon.
+- luneor supports Linux on x86-64 with Python 3.12 or later.

@@ -2,31 +2,28 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""Budgets: a transfer's propellant and time, line by line, with their margins.
+"""Calculate the propellant and the time of a mission, line by line with margins.
 
-A budget takes a design case and lists what the mission spends, in order:
+A budget contains a design case and these lines, in the sequence of the mission:
 
-    hold         the days at the start orbit before the raising (commissioning): the drag made
-                 up, computed from a model file's drag or given as a Δv
-    transfer     the designed transfer (the design tool's fastest), from the mass after the hold
-    navigation   what the dispersions add at the chosen percentile: given, as a share of the
-                 transfer's Δv or as a Δv
-    lines        what else the analyst lists: station acquisition, collision avoidance, disposal
-    margins      on the whole: a system margin, and the residual the tank cannot deliver
+- The hold: the time on the start orbit before the transfer. Its Δv compensates the drag. luneor
+  calculates the drag with a model, or you give the Δv.
+- The transfer: luneor designs it for the mass after the hold.
+- The navigation: the propellant to correct the errors of the orbit. You give a Δv, a propellant
+  mass, or a part of the Δv of the transfer.
+- Other lines that you give, for example the station acquisition or the disposal.
 
-Each line's Δv, with its own margin, becomes propellant by the rocket equation from the mass at
-the line's start; a line may give its propellant instead. The load is the lines' propellant with
-the system margin, over one minus the residual; it is checked against the tank where one is given.
+The rocket equation changes the Δv of each line, with its margin, into propellant. The propellant to
+load is the sum of the lines with the system margin, divided by one minus the residual. The residual
+is the part of the propellant that the tank cannot deliver.
 
+Example:
     kind: budget
     name: GTO to GEO, the propellant budget
     design: gto-geo.yaml
     hold:
-      epoch: 2027-01-01T00:00:00 TDB
       duration: 30 d
-      model: ../models/full.yaml
-      area: 1 m^2
-      drag_coefficient: 2.2
+      delta_v: 2 m/s
       margin: 20 %
     transfer:
       margin: 5 %
@@ -43,7 +40,10 @@ the system margin, over one minus the residual; it is checked against the tank w
     tank:
       capacity: 150 kg
 
-Every margin is the case file's: none is assumed. In Python, `Budget.of(BudgetCase(...))`.
+Notes:
+    - A margin that you do not give is 0.
+    - In place of `delta_v`, a hold can have a `model` with a drag force. Then luneor calculates the
+      drag. This is possible only if the eccentricity of the start orbit is 0.01 or less.
 """
 
 from __future__ import annotations
@@ -63,9 +63,22 @@ KIND = tables.BUDGET
 
 @dataclass(frozen=True)
 class Hold:
-    """The days at the start orbit before the raising. The drag is made up: computed from the
-    drag of `model` (a model file) at `epoch`, with the spacecraft's `area_m2` and
-    `drag_coefficient` where given (else the model file's), or given as `delta_v_m_s`."""
+    """The time on the start orbit before the transfer.
+
+    Give `model` or `delta_v_m_s`. With `model`, luneor calculates the Δv that compensates the drag
+    (`hold_drag`).
+
+    Attributes:
+        duration_days: The duration [days].
+        epoch: The epoch of the start, in TDB.
+        model: The path of a model file that contains a drag force.
+        delta_v_m_s: The Δv of the hold [m/s]. If you give it, luneor does not use `model`.
+        area_m2: The area of the spacecraft for the drag [m^2]. With the default `None`, luneor uses
+            the area in the model file.
+        drag_coefficient: The drag coefficient. With the default `None`, luneor uses the coefficient
+            in the model file.
+        margin: The margin on the Δv. 0.05 is 5 %.
+    """
 
     duration_days: float
     epoch: str = "2027-01-01T00:00:00 TDB"
@@ -78,9 +91,17 @@ class Hold:
 
 @dataclass(frozen=True)
 class Navigation:
-    """The stochastic part at the chosen percentile, one of: a Δv, a propellant, or a fraction of
-    the transfer's Δv (as ESA's margin philosophy states navigation with electric propulsion); and
-    the days it adds."""
+    """The propellant to correct the errors of the orbit.
+
+    Give one of `delta_v_m_s`, `propellant_kg` and `of_transfer`.
+
+    Attributes:
+        delta_v_m_s: The Δv [m/s].
+        propellant_kg: The propellant [kg].
+        of_transfer: The Δv as a part of the Δv of the transfer. 0.05 is 5 %.
+        duration_days: The time that the corrections add [days].
+        margin: The margin. 0.05 is 5 %.
+    """
 
     delta_v_m_s: float | None = None
     propellant_kg: float | None = None
@@ -91,7 +112,17 @@ class Navigation:
 
 @dataclass(frozen=True)
 class Given:
-    """A line the analyst gives: a Δv or a propellant, its margin, the days it takes."""
+    """A line with a value that you give.
+
+    Give `delta_v_m_s` or `propellant_kg`.
+
+    Attributes:
+        name: The name of the line.
+        delta_v_m_s: The Δv [m/s].
+        propellant_kg: The propellant [kg].
+        margin: The margin. 0.05 is 5 %.
+        duration_days: The duration [days].
+    """
 
     name: str
     delta_v_m_s: float | None = None
@@ -102,8 +133,20 @@ class Given:
 
 @dataclass(frozen=True)
 class BudgetCase:
-    """A budget: the design case, the hold, the transfer's margin, the navigation, the further
-    lines, the system margin and the residual (fractions), the tank's capacity."""
+    """The input of a budget.
+
+    Attributes:
+        design: The design case of the transfer. Its mass is the mass at the start of the hold.
+        hold: The hold before the transfer.
+        transfer_margin: The margin on the Δv of the transfer. 0.05 is 5 %.
+        navigation: The navigation.
+        lines: The other lines.
+        system_margin: The margin on the propellant of all the lines.
+        residual: The part of the propellant that the tank cannot deliver.
+        tank_kg: The capacity of the tank [kg]. With the default `None`, luneor does not compare the
+            propellant with the tank.
+        name: The name of the budget in the results.
+    """
 
     design: design.Case
     hold: Hold | None = None
@@ -118,8 +161,16 @@ class BudgetCase:
 
 @dataclass(frozen=True)
 class HoldDrag:
-    """The drag over the hold: the model, the area and the coefficient flown, the mean semi-major
-    axis lost, and the Δv that restores it."""
+    """The effect of the drag during a hold.
+
+    Attributes:
+        model: The path of the model file.
+        area_m2: The area of the spacecraft [m^2].
+        drag_coefficient: The drag coefficient.
+        mass_kg: The mass [kg].
+        decay_m: The decrease of the mean semi-major axis during the hold [m].
+        delta_v_m_s: The Δv that corrects this decrease [m/s].
+    """
 
     model: str
     area_m2: float
@@ -131,8 +182,19 @@ class HoldDrag:
 
 @dataclass(frozen=True)
 class Line:
-    """A line of the budget: its Δv (NaN where given as propellant) and margin, its propellant
-    with the margin, the mass before and after it, the days it takes, how it was obtained."""
+    """One line of a budget.
+
+    Attributes:
+        name: The name.
+        basis: How luneor got the value, as text.
+        delta_v_m_s: The Δv without the margin [m/s]. It is NaN if the line has a propellant mass in
+            place of a Δv.
+        margin: The margin. 0.05 is 5 %.
+        propellant_kg: The propellant with the margin [kg].
+        mass_before_kg: The mass of the spacecraft before the line [kg].
+        mass_after_kg: The mass of the spacecraft after the line [kg].
+        duration_days: The duration [days].
+    """
 
     name: str
     basis: str
@@ -145,6 +207,7 @@ class Line:
 
     @property
     def delta_v_with_margin_m_s(self) -> float:
+        """The Δv with the margin [m/s]."""
         return self.delta_v_m_s * (1.0 + self.margin)
 
 
@@ -154,16 +217,37 @@ def _burn(mass_kg: float, delta_v_m_s: float, exhaust_km_s: float) -> float:
 
 
 def hold_drag(case: design.Case, hold: Hold) -> HoldDrag:
-    """The drag over the hold, by propagation in the model file: the start's osculating state from
-    its mean elements, coasting for the hold's days, the mean semi-major axis at either end; the Δv
-    that restores it by tangential thrust on a near-circular orbit, v Δa / 2a (Gauss's equation for
-    a)."""
+    """Calculate the Δv that compensates the drag during a hold.
+
+    luneor propagates the start orbit in the model for the duration of the hold, without thrust.
+    Then it calculates the decrease Δa of the mean semi-major axis. The Δv to correct it with a
+    tangential thrust is v Δa / 2a.
+
+    Arguments:
+        case: The design case. It gives the start orbit and the mass.
+        hold: The hold, with a model.
+
+    Returns:
+        The decrease of the semi-major axis, and the Δv.
+
+    Raises:
+        luneor.design.DesignError: The hold has no model, the model has no drag, the eccentricity of
+            the orbit is more than 0.01, or the propagation failed.
+
+    Example:
+        hold = budgets.Hold(30.0, model="models/full.yaml", area_m2=1.0, drag_coefficient=2.2)
+        print(budgets.hold_drag(case, hold).delta_v_m_s)
+    """
     if hold.model is None:
-        raise design.DesignError(f"{case.name}: the hold has no model to compute its drag")
+        raise design.DesignError(
+            f"{case.name}: the hold has no model and no Δv. Give a model file to calculate the "
+            "drag, or give 'delta_v'."
+        )
     if case.start.e > 0.01:
         raise design.DesignError(
-            f"{case.name}: a hold on an eccentric orbit (e {case.start.e:g}) is not budgeted yet: "
-            "give its delta_v"
+            f"{case.name}: the eccentricity of the start orbit is {case.start.e:g}. luneor "
+            "calculates the drag of a hold only up to an eccentricity of 0.01. Give the 'delta_v' "
+            "of the hold."
         )
     flown_terms: list[tuple[float, float]] = []
 
@@ -171,7 +255,10 @@ def hold_drag(case: design.Case, hold: Hold) -> HoldDrag:
         scales = {p.name: p.value for p in description.parameters}
         drags = [f for f in description.dynamics.forces if type(f).__name__ == "Drag"]
         if not drags:
-            raise design.DesignError(f"{hold.model}: no drag in the model")
+            raise design.DesignError(
+                f"{hold.model}: the model has no drag. Use a model with a drag force, or give the "
+                "'delta_v' of the hold."
+            )
         for f in drags:
             scale = scales.get(f.scale, 1.0) if f.scale else 1.0
             if hold.area_m2 is not None:
@@ -197,7 +284,9 @@ def hold_drag(case: design.Case, hold: Hold) -> HoldDrag:
             for t, x in ((t0, start.x), (t1, arc.state(t1)))
         ]
     except (lunorbit.Error, ValueError, OSError) as e:
-        raise design.DesignError(f"{case.name}: the hold's drag: {e}") from e
+        raise design.DesignError(
+            f"{case.name}: luneor cannot calculate the drag of the hold: {e}"
+        ) from e
     a0, a1 = (lunorbit.transfer.averaged_elements(m)["a"] for m in means)
     decay = max(0.0, a0 - a1)
     v = math.sqrt(mu / a0)
@@ -214,8 +303,14 @@ def hold_drag(case: design.Case, hold: Hold) -> HoldDrag:
 
 @dataclass(frozen=True)
 class Budget:
-    """A budget made: its lines in order, the transfer designed, the hold's drag where computed,
-    and the totals."""
+    """A budget with its results. Use `Budget.of` to make it.
+
+    Attributes:
+        case: The input.
+        lines: The lines, in the sequence of the mission.
+        transfer: The designed transfer.
+        drag: The effect of the drag during the hold. It is `None` if luneor did not calculate it.
+    """
 
     case: BudgetCase
     lines: tuple[Line, ...]
@@ -224,47 +319,74 @@ class Budget:
 
     @property
     def propellant_kg(self) -> float:
-        """The lines' propellant, each with its margin."""
+        """The propellant of all the lines, with their margins [kg]."""
         return sum(line.propellant_kg for line in self.lines)
 
     @property
     def system_kg(self) -> float:
+        """The system margin [kg]."""
         return self.case.system_margin * self.propellant_kg
 
     @property
     def load_kg(self) -> float:
-        """The propellant to load: the lines and the system margin, over one minus the residual."""
+        """The propellant to load [kg]: the lines and the system margin, divided by one minus the
+        residual.
+        """
         return (self.propellant_kg + self.system_kg) / (1.0 - self.case.residual)
 
     @property
     def residual_kg(self) -> float:
+        """The propellant that the tank cannot deliver [kg]."""
         return self.case.residual * self.load_kg
 
     @property
     def delta_v_m_s(self) -> float:
-        """The lines' Δv with their margins (the lines given as propellant left out)."""
+        """The Δv of the lines, with their margins [m/s]. It does not include lines with a
+        propellant mass.
+        """
         return sum(
             line.delta_v_with_margin_m_s for line in self.lines if math.isfinite(line.delta_v_m_s)
         )
 
     @property
     def duration_days(self) -> float:
+        """The duration of all the lines [days]."""
         return sum(line.duration_days for line in self.lines)
 
     @property
     def dry_mass_kg(self) -> float:
-        """The start's mass less the load: the dry mass the budget leaves."""
+        """The mass at the start minus the propellant to load [kg]."""
         return self.case.design.spacecraft.mass_kg - self.load_kg
 
     @property
     def fits(self) -> bool | None:
-        """The load within the tank (None: no tank given)."""
+        """`True` if the propellant to load is not more than the capacity of the tank. Without a
+        tank, it is `None`.
+        """
         return None if self.case.tank_kg is None else self.load_kg <= self.case.tank_kg
 
     @classmethod
     def of(cls, case: BudgetCase) -> Budget:
-        """Makes the budget: the hold, then the transfer designed from the mass after it, the
-        navigation, the further lines."""
+        """Calculate a budget.
+
+        The function designs the transfer, with the mass after the hold.
+
+        Arguments:
+            case: The input.
+
+        Raises:
+            luneor.design.DesignError: The design failed, luneor cannot calculate the drag, or a
+                line needs more propellant than the mass of the spacecraft.
+
+        Example:
+            budget = budgets.Budget.of(budgets.read_budget("cases/gto-geo-budget.yaml"))
+            print(budget.summary())
+            budget.write("results/gto-geo-budget")
+
+        Notes:
+            If the design does not converge, the function does not raise an error. Make sure that
+            `transfer.converged` and `transfer.met` are `True`.
+        """
         dc = case.design
         exhaust = dc.spacecraft.exhaust_km_s
         lines: list[Line] = []
@@ -277,7 +399,10 @@ class Budget:
             else:
                 used = propellant * (1.0 + margin)
             if used >= mass:
-                raise design.DesignError(f"{case.name}: {name} needs more than the mass left")
+                raise design.DesignError(
+                    f"{case.name}: the line '{name}' needs {used:.3f} kg of propellant, but the "
+                    f"mass of the spacecraft is only {mass:.3f} kg."
+                )
             lines.append(Line(name, basis, dv, margin, used, mass, mass - used, days))
             mass -= used
 
@@ -289,17 +414,22 @@ class Budget:
             else:
                 drag = hold_drag(dc, h)
                 basis = (
-                    f"drag made up: {drag.decay_m:.1f} m of mean a lost in {h.duration_days:g} "
-                    f"days ({drag.area_m2:g} m², Cd {drag.drag_coefficient:g}, "
-                    f"{drag.mass_kg:g} kg, {h.epoch})"
+                    f"calculated: the drag decreases the mean semi-major axis by "
+                    f"{drag.decay_m:.1f} m in {h.duration_days:g} days (area {drag.area_m2:g} m², "
+                    f"drag coefficient {drag.drag_coefficient:g}, mass {drag.mass_kg:g} kg, "
+                    f"start {h.epoch})"
                 )
                 add("Hold", basis, drag.delta_v_m_s, h.margin, h.duration_days)
         designed = replace(dc, spacecraft=replace(dc.spacecraft, mass_kg=mass))
         transfer = design.solve(designed)
         add(
             "Transfer",
-            f"the fastest transfer from {mass:.3f} kg, {transfer.revolutions:.0f} revolutions"
-            + ("" if transfer.converged and transfer.met else " (NOT converged or not met)"),
+            f"designed for a mass of {mass:.3f} kg, {transfer.revolutions:.0f} revolutions"
+            + (
+                ""
+                if transfer.converged and transfer.met
+                else " (NOT an optimum that reaches the target)"
+            ),
             transfer.delta_v_m_s,
             case.transfer_margin,
             transfer.duration_days,
@@ -309,7 +439,7 @@ class Budget:
             if n.of_transfer is not None:
                 add(
                     "Navigation",
-                    f"{100 * n.of_transfer:g} % of the transfer's Δv (given)",
+                    f"{100 * n.of_transfer:g} % of the Δv of the transfer (given)",
                     n.of_transfer * transfer.delta_v_m_s,
                     n.margin,
                     n.duration_days,
@@ -326,15 +456,18 @@ class Budget:
         return cls(case, tuple(lines), transfer, drag)
 
     def summary(self) -> str:
-        tank = ""
+        """Return the results as text, with one sentence on each line."""
+        lines = [
+            f"{self.case.name}: {self.load_kg:.3f} kg of propellant to load.",
+            f"It contains {self.propellant_kg:.3f} kg for the lines of the budget, "
+            f"{self.system_kg:.3f} kg for the system margin and {self.residual_kg:.3f} kg for the "
+            "residual.",
+            f"The Δv is {self.delta_v_m_s:.1f} m/s, in {self.duration_days:.1f} days.",
+        ]
         if self.fits is not None:
-            tank = f"; {'within' if self.fits else 'OVER'} the tank's {self.case.tank_kg:g} kg"
-        return (
-            f"{self.case.name}: load {self.load_kg:.3f} kg of propellant (the lines "
-            f"{self.propellant_kg:.3f} kg, system margin {self.system_kg:.3f} kg, residual "
-            f"{self.residual_kg:.3f} kg), Δv {self.delta_v_m_s:.1f} m/s, "
-            f"{self.duration_days:.1f} days{tank}"
-        )
+            fits = "fits in the tank" if self.fits else "is MORE than the tank can hold"
+            lines.append(f"The load {fits} ({self.case.tank_kg:g} kg).")
+        return "\n".join(lines)
 
     COLUMNS = (
         "line",
@@ -349,6 +482,7 @@ class Budget:
     )
 
     def rows(self) -> list[list]:
+        """Return the rows of `budget.csv`, one for each line, in the order of `COLUMNS`."""
         return [
             [
                 line.name,
@@ -365,6 +499,7 @@ class Budget:
         ]
 
     def to_dict(self) -> dict:
+        """Return the budget as a dictionary, as in `budget.json`."""
         c = self.case
         return {
             "name": c.name,
@@ -395,8 +530,18 @@ class Budget:
         }
 
     def write(self, directory: str | Path, case_file: cases.Document | None = None) -> Path:
-        """Writes the results directory: budget.json, budget.csv (a row per line), report.html,
-        and the transfer's own results in transfer/. Returns the directory."""
+        """Write the results to a directory.
+
+        The function writes `report.html`, `budget.json` and `budget.csv`. It writes the results of
+        the transfer to the directory `transfer/`.
+
+        Arguments:
+            directory: The directory. The function makes it if it does not exist.
+            case_file: The budget file. `budget.json` then records its path and its checksum.
+
+        Returns:
+            The path of the directory.
+        """
         from luneor import reports
 
         out = Results(directory)
@@ -413,8 +558,14 @@ class Budget:
 
 
 def budget_of(document: cases.Document) -> BudgetCase:
-    """The budget of a parsed case file (`kind: budget`), read by its table
-    (`tables.BUDGET_CASE`)."""
+    """Return the input of a budget from a parsed case file of the kind `budget`.
+
+    Arguments:
+        document: The parsed case file.
+
+    Raises:
+        luneor.cases.CaseError: The budget file or its design case has an error.
+    """
     top = cases.read(document, tables.BUDGET_CASE)
     path = Path(top["design"])
     case = design.case_of(cases.load(path if path.is_absolute() else document.path.parent / path))
@@ -426,7 +577,9 @@ def budget_of(document: cases.Document) -> BudgetCase:
             model = Path(h["model"])
             model = model if model.is_absolute() else (document.path.parent / model).resolve()
             if not model.is_file():
-                raise cases.fail(h, "model", f"no model file {model}")
+                raise cases.fail(
+                    h, "model", f"the file {model} does not exist. Give the path of a model file"
+                )
             hold = Hold(
                 h["duration"],
                 epoch=h["epoch"],
@@ -469,5 +622,12 @@ def budget_of(document: cases.Document) -> BudgetCase:
 
 
 def read_budget(path: str | Path) -> BudgetCase:
-    """Reads a budget case file."""
+    """Read a budget file.
+
+    Arguments:
+        path: The path of the file.
+
+    Raises:
+        luneor.cases.CaseError: The budget file or its design case has an error.
+    """
     return budget_of(cases.load(path))

@@ -129,7 +129,7 @@ def test_the_lines_by_the_rocket_equation():
     [
         (
             "hold:\n  duration: 30 d\n",
-            r"hold: missing one of 'delta_v', 'model' \(a model file to compute the drag, or",
+            r"hold: missing one of 'delta_v', 'model' \(a model file with the drag, or",
         ),
         (
             "hold:\n  duration: 30 d\n  delta_v: 1 m/s\n  margin: 5\n",
@@ -233,13 +233,13 @@ tank:
     )
     out = tmp_path / "out"
     assert main(["budget", str(path), "-o", str(out)]) == 3  # over the tank
-    assert "OVER the tank's 0.5 kg" in capsys.readouterr().out
+    assert "is MORE than the tank can hold (0.5 kg)" in capsys.readouterr().out
     with (out / "budget.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert [r["line"] for r in rows] == ["Hold", "Transfer"]
-    assert rows[0]["basis"].startswith("drag made up: ")
+    assert rows[0]["basis"].startswith("calculated: the drag decreases the mean semi-major axis")
     data = json.loads((out / "budget.json").read_text())
     assert data["budget"]["totals"]["fits"] is False
     assert data["budget"]["hold_drag"]["area_m2"] == pytest.approx(1.0)
-    assert "over the tank" in (out / "report.html").read_text()
+    assert "the propellant does not fit in the tank" in (out / "report.html").read_text()
     assert (out / "transfer" / "report.html").is_file()

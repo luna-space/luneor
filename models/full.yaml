@@ -2,16 +2,26 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-# The full model to fly a design in (the design's flight): the forces of lunorbit's
-# precise orbit determination. EIGEN-5C to degree and order 70, the Moon and the Sun, drag in an
-# exponential atmosphere, the Sun's radiation pressure with the Earth's shadow, solid tides; in the
-# Earth's orientation of the IERS. The data files are public: DE432s comes with the package, and
-# `luneor init`, or `python3 scripts/fetch_data.py` in a checkout, puts the others into data/ (not
-# in git). The EOP file reaches about a year past its download: a flight later than that needs a
-# newer one.
 #
-# The design tool sets the span to the flight and the spacecraft's mass to the case's. The areas and
-# the coefficients are placeholders: set your spacecraft's.
+# A model of lunorbit with all the forces, for the propagation of a transfer about the Earth.
+#
+# It contains these forces:
+#
+# - the gravity field EIGEN-5C to degree and order 70
+# - the Moon and the Sun
+# - drag in an exponential atmosphere
+# - the radiation pressure of the Sun, with the shadow of the Earth
+# - solid tides.
+#
+# The Earth orientation comes from the tables of the IERS.
+#
+# The data files are public. The package contains DE432s. To get the other files, run `luneor init`,
+# or `python3 scripts/fetch_data.py` in a copy of the repository. The file of the Earth orientation
+# contains predictions for approximately one year after its download. For a later flight, get a new
+# file with the option `--refresh`.
+#
+# luneor sets the span to the flight, and the mass to the mass of the case. The areas and the
+# coefficients are only examples. Set the values of your spacecraft.
 schema_version: 1
 ephemerides:
   - ../data/de432s.bsp

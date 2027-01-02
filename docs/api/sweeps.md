@@ -1,6 +1,6 @@
 # `luneor.sweeps`
 
-[Sweeps and budgets](../guide/sweeps-and-budgets.md) in the guide shows these at work.
+The guide shows how to use this module: [Sweeps and budgets](../guide/sweeps-and-budgets.md).
 
 ```{eval-rst}
 .. automodule:: luneor.sweeps

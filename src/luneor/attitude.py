@@ -2,37 +2,39 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The attitude along a designed transfer.
+"""Calculate the attitude of the spacecraft along a designed transfer.
 
-The thrust along the body's +Z on the law, the solar array turning about the body's Y. A case's
-`attitude` section asks for one of two:
+The thrust has the direction of the +Z axis of the spacecraft body, and +Z must follow the thrust
+law. The solar array rotates about the Y axis of the body. luneor finds the attitude that gives the
+most power, within the limits of the body on the rate and on the acceleration.
 
-- `profile` (option 1): after the design, each averaged revolution in attitude at a design point,
-  the array turned for the most power within the body's rate and acceleration limits;
-- `joint` (option 2): the transfer and every point's attitude designed together, the costates the
-  law's controls and +Z held on their law, so that the limits change the law where the body cannot
-  follow it.
+There are two options:
 
-With coasts (a thrust fraction below 100 %, a free one, the engine off in eclipses) +Z is held on
-the law wherever the engine is on (the thrust's weight one half or more: where the design's smooth
-switch stands for an engine switching) and free elsewhere, in both options: each node's thrust
-weight is in `attitude.json`, and `coast_pointing_rad` is +Z's largest angle from the law on the
-coasts.
+- `"profile"`: luneor designs the transfer first. Then it solves the attitude at some points of the
+  transfer, one revolution at each point.
+- `"joint"`: luneor solves the transfer and the attitude together. Then the limits change the thrust
+  law where the body cannot follow it.
 
-A profile point whose law the body cannot follow is answered at once, unsolved: its solve's stop is
-"infeasible", its record `refused`, with what the pointing asks (`Demand`: the law's turn with the
-engine on, or the slew from one arc's end to the next one's start across a coast) against what the
-body reaches across its thrust axis.
+Example:
+    import dataclasses
 
-The Sun is the low-precision series' at each point's time from the transfer's epoch (lunorbit's
-`sun_at_epoch`). The profile is kept at up to `points` design points evenly spread (all the joint
-solve's are computed), written as `attitude.json` and `attitude.csv`.
+    from luneor import attitude, design
 
-Each profile point is a solve of its own (lunorbit's SQP, the objective the power lost over the
-revolution): its record (`PointSolve`: how it ended, its iterations, evaluations, seconds, the
-answer's infeasibility, the last stationarity, what the pointing asks) is in both files, heard
-as each solve ends (`profile( heard= )`, the command line's log), and its iterations
-are `attitude_iterations.csv`. The joint solve's iterations are the design's (`iterations.csv`)."""
+    case = design.read_case("cases/gto-geo.yaml")
+    case = dataclasses.replace(case, attitude=attitude.Attitude(points=21), flight=None)
+    transfer = design.solve(case)
+    for point in transfer.attitude.points:
+        print(point.day, point.revolution.power, point.converged)
+
+Notes:
+    - During a coast, +Z is free. The design has a smooth switch, so "the engine is on" means that
+      the thrust is half of the full thrust or more.
+    - If the thrust law turns faster than the body can turn, no attitude is possible. Then lunorbit
+      does not start the solver: `PointSolve.refused` is `True`, and `PointSolve.demand` contains
+      the necessary rate.
+    - The direction of the Sun comes from an analytical series of low precision, at the epoch of
+      each point.
+"""
 
 from __future__ import annotations
 
@@ -55,23 +57,36 @@ THRUSTING = 0.5
 
 @dataclass(frozen=True)
 class Attitude:
-    """A case's attitude section."""
+    """The settings of the attitude.
+
+    Attributes:
+        option: `"profile"` solves the attitude after the transfer. `"joint"` solves the two
+            together.
+        rate_limit_rad_s: The maximum rate about each body axis [rad/s]. The default is 0.5 deg/s.
+        acceleration_limit_rad_s2: The maximum acceleration about each body axis [rad/s^2]. The
+            default is 0.01 deg/s^2.
+        intervals: The number of intervals of the attitude mesh on each revolution.
+        points: The maximum number of points of the transfer in the results. With `"profile"`,
+            luneor solves the attitude at these points only.
+        power_weight: Only for `"joint"`: the weight of the mean loss of power in the objective.
+    """
 
     option: str = "profile"
     rate_limit_rad_s: float = math.radians(0.5)
     acceleration_limit_rad_s2: float = math.radians(0.01)
-    intervals: int = 128  # the attitude's intervals a revolution (2 x as many points)
-    points: int = 121  # the design points kept for the views (evenly spread; all where fewer)
-    power_weight: float = 1.0  # joint: the power lost's weight against the transfer's objective
+    intervals: int = 128
+    points: int = 121
+    power_weight: float = 1.0
 
     def limits(self) -> lunorbit.transfer.AttitudeLimits:
+        """Return the limits as the `AttitudeLimits` of lunorbit."""
         return lunorbit.transfer.AttitudeLimits(
             rate=self.rate_limit_rad_s, acceleration=self.acceleration_limit_rad_s2
         )
 
 
 def attitude_of(section: Mapping[str, Any]) -> Attitude:
-    """The case's attitude section as read by its table (`tables.ATTITUDE`): every key optional."""
+    """Return the settings from the section `attitude` of a case file."""
     return Attitude(
         option=section["option"],
         rate_limit_rad_s=section["rate_limit"],
@@ -104,8 +119,7 @@ ITERATION_COLUMNS = (
 
 
 def iteration_row(it) -> dict[str, Any]:
-    """One iteration of lunorbit's SQP (`lunorbit.problem.SqpIteration`) as plain data,
-    iterations.csv's names."""
+    """Return one iteration of the solver as a dictionary, with the names of `iterations.csv`."""
     return {
         "iteration": int(it.iteration),
         "objective": float(it.objective),
@@ -124,12 +138,21 @@ def iteration_row(it) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Demand:
-    """What a revolution's pointing asks of the body: the fastest the law's direction turns from one
-    of the attitude's mesh points holding +Z to the next (`rate_deg_s`), with the engine on between
-    them or across a coast (`coast`: the slew from one arc's end to the next one's start), from
-    `time_min` into the revolution over `duration_min`, against what the body reaches across its
-    thrust axis with two axes at the rate limit (`reach_deg_s`). Beyond that no attitude follows the
-    law."""
+    """The fastest turn that the thrust law asks for during one revolution, and the rate that the
+    body can reach.
+
+    Attributes:
+        rate_deg_s: The necessary rate of the +Z axis [deg/s].
+        reach_deg_s: The maximum rate of the +Z axis, with two body axes at their rate limits
+            [deg/s].
+        coast: `True` if the turn is across a coast, from the end of one thrust arc to the start of
+            the next. `False` if the engine is on.
+        time_min: The start of the turn, from the start of the revolution [min].
+        duration_min: The duration of the turn [min].
+
+    Notes:
+        If `rate_deg_s` is more than `reach_deg_s`, no attitude can follow the thrust law.
+    """
 
     rate_deg_s: float
     reach_deg_s: float
@@ -139,6 +162,7 @@ class Demand:
 
     @staticmethod
     def of(revolution) -> Demand:
+        """Return the demand from the `AttitudeRevolution` of lunorbit."""
         return Demand(
             rate_deg_s=math.degrees(revolution.demand_rate),
             reach_deg_s=math.degrees(revolution.demand_available),
@@ -148,14 +172,15 @@ class Demand:
         )
 
     def text(self) -> str:
-        """The demand in words, for a refused point's verdict."""
+        """Return the demand as text."""
         where = "across a coast" if self.coast else "with the engine on"
         return (
-            f"the law turns at {self.rate_deg_s:.3g} deg/s {where}, "
-            f"the body reaches {self.reach_deg_s:.3g}"
+            f"the thrust law turns at {self.rate_deg_s:.3g} deg/s {where}, and the spacecraft can "
+            f"turn at {self.reach_deg_s:.3g} deg/s"
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the demand as a dictionary, as in `attitude.json`."""
         return {
             "rate_deg_s": self.rate_deg_s,
             "reach_deg_s": self.reach_deg_s,
@@ -167,15 +192,27 @@ class Demand:
 
 @dataclass(frozen=True)
 class PointSolve:
-    """A profile point's attitude solve (option 1), as lunorbit's SQP reports it: the point's place
-    in the profile (`point`, from 0) and along the transfer (`index`, `day`), why it stopped
-    (`stop`, LUNOPT's: "converged", "feasible", "time", "iterations", "stalled", "infeasible"),
-    whether it converged and met its constraints, its iterations, evaluations and wall-clock
-    seconds, the answer's infeasibility (its largest violation over its tolerance: 1 or less is
-    met; lunorbit's, not the last iteration reported, which a feasibility fallback reports as 0),
-    the last stationarity (1e-6 or less is optimal), and the revolution's mean power found. `demand`
-    is what the pointing asks of the body; `refused` a point answered "infeasible" at once,
-    unsolved, because it asks more than the body reaches (its figures the first guess's)."""
+    """The run of the solver for the attitude at one point of the transfer.
+
+    Attributes:
+        point: The index of the point in the profile, from 0.
+        index: The index of the point in the collocation mesh of the transfer.
+        day: The time from the start of the transfer [days].
+        stop: Why the solver stopped, as in `luneor.design.Solve.stop`.
+        converged: `True` if the solver found an optimum.
+        met: `True` if the result satisfies all the constraints.
+        iterations: The number of iterations.
+        evaluations: The number of evaluations of the constraints.
+        seconds: The calculation time [s].
+        infeasibility: The largest violation of a constraint in the result, divided by its
+            tolerance. If it is 1 or less, the result satisfies all the constraints.
+        stationarity: The relative error of the conditions for an optimum. If it is 1e-6 or less,
+            the result is optimal.
+        power: The mean power on the revolution, as a part of the maximum power.
+        refused: `True` if the thrust law turns faster than the body can turn. Then lunorbit did not
+            start the solver, and the other values are those of the first guess.
+        demand: The fastest turn that the thrust law asks for.
+    """
 
     HEADING = "  point        day  iter  evals  infeasible  stationary      power     time  stop"
 
@@ -196,6 +233,7 @@ class PointSolve:
 
     @staticmethod
     def of(point: int, index: int, day: float, revolution) -> PointSolve:
+        """Return the record from the `AttitudeRevolution` of lunorbit."""
         return PointSolve(
             point=point,
             index=index,
@@ -214,13 +252,13 @@ class PointSolve:
         )
 
     def verdict(self) -> str:
-        """Why the solve stopped; a refused point's with what its law asks."""
+        """Return why the solver stopped. For a refused point, the text also contains the demand."""
         if self.refused and self.demand is not None:
             return f"{self.stop}: {self.demand.text()}"
         return self.stop
 
     def line(self) -> str:
-        """The solve's line of the log, under HEADING (the point counted from 1)."""
+        """Return the record as one line of the log, for the columns of `HEADING`."""
         return (
             f"{self.point + 1:7}  {self.day:9.3f}  {self.iterations:4}  {self.evaluations:5}  "
             f"{self.infeasibility:10.2e}  {self.stationarity:10.2e}  {self.power:9.6f}  "
@@ -228,7 +266,7 @@ class PointSolve:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """The solve as attitude.json has it (without the point's place)."""
+        """Return the record as a dictionary, as in `attitude.json`."""
         return {
             "stop": self.stop,
             "converged": self.converged,
@@ -245,9 +283,19 @@ class PointSolve:
 
 @dataclass(frozen=True)
 class PointAttitude:
-    """A design point's revolution in attitude: its place along the transfer and lunorbit's answer.
-    `together`: the joint solve's verdict where the point was solved with the transfer (option 2:
-    the point has no solve of its own); None for a profile's point."""
+    """The attitude on one revolution, at one point of the transfer.
+
+    Attributes:
+        index: The index of the point in the collocation mesh of the transfer.
+        day: The time from the start of the transfer [days].
+        a_km: The mean semi-major axis [km].
+        e: The mean eccentricity.
+        inclination_deg: The mean inclination [deg].
+        revolution: The attitude as the `lunorbit.transfer.AttitudeRevolution`. It contains the
+            quaternions, the rates, the accelerations and the power on the revolution.
+        together: With the option `"joint"`, `True` if the joint solution converged. With
+            `"profile"`, it is `None`.
+    """
 
     index: int
     day: float
@@ -259,24 +307,29 @@ class PointAttitude:
 
     @property
     def converged(self) -> bool:
-        """The point's own solve converged (option 1), or the joint solve did (option 2)."""
+        """`True` if the solver found an optimum: for this point, or for the joint solution."""
         return bool(self.revolution.converged) if self.together is None else self.together
 
     def solve(self, point: int) -> PointSolve | None:
-        """The point's own solve (option 1; `point` its place in the profile); None for option 2."""
+        """Return the run of the solver for this point. With the option `"joint"`, return `None`.
+
+        Arguments:
+            point: The index of the point in the profile.
+        """
         if self.together is not None:
             return None
         return PointSolve.of(point, self.index, self.day, self.revolution)
 
     def largest_rate(self) -> float:
+        """Return the largest rate about a body axis [rad/s]."""
         return float(np.max(np.abs(self.revolution.rates)))
 
     def largest_acceleration(self) -> float:
+        """Return the largest acceleration about a body axis [rad/s^2]."""
         return float(np.max(np.abs(self.revolution.accelerations)))
 
     def coasting_share(self) -> float:
-        """The share of the revolution's time coasting: the thrust's weight below one half
-        (lunorbit's `thrusting`), each node weighted by the time to its neighbours."""
+        """Return the part of the time of the revolution in which the engine is off."""
         weights = np.asarray(self.revolution.weights, dtype=float)
         times = np.asarray(self.revolution.times, dtype=float)
         if weights.size < 3 or not np.any(weights < THRUSTING):
@@ -289,13 +342,19 @@ class PointAttitude:
 
 @dataclass(frozen=True)
 class Profile:
-    """The attitude along the transfer at the points kept."""
+    """The attitude along the transfer.
+
+    Attributes:
+        attitude: The settings.
+        points: The attitude at each point.
+        alone_duration_days: Only with `"joint"`: the duration of the transfer without the attitude
+            [days]. The difference from the duration of the transfer is the cost of the limits.
+        seconds: Only with `"profile"`: the calculation time for all the points [s].
+    """
 
     attitude: Attitude
     points: tuple[PointAttitude, ...]
-    #: joint: the transfer alone's duration [days] against which the limits' cost is measured
     alone_duration_days: float | None = None
-    #: profile: the points' solves' wall-clock time together [s] (over the threads)
     seconds: float | None = None
 
     COLUMNS = (
@@ -327,7 +386,7 @@ class Profile:
     )
 
     def binding(self) -> int:
-        """The points where a limit is reached (within 1e-6 of it)."""
+        """Return the number of points at which the attitude reaches a limit."""
         a = self.attitude
         return sum(
             1
@@ -337,11 +396,14 @@ class Profile:
         )
 
     def solves(self) -> list[PointSolve]:
-        """The profile points' solves, in the profile's order (none for option 2)."""
+        """Return the runs of the solver for the points. With the option `"joint"`, the list is
+        empty.
+        """
         out = [p.solve(k) for k, p in enumerate(self.points)]
         return [v for v in out if v is not None]
 
     def summary(self) -> dict:
+        """Return the summary numbers as a dictionary, as in `transfer.json`."""
         powers = [p.revolution.power for p in self.points]
         solves = self.solves()
         return {
@@ -366,40 +428,46 @@ class Profile:
         }
 
     def text(self) -> str:
+        """Return the results as text, with one sentence on each line."""
         s = self.summary()
         a = self.attitude
-        line = (
-            f"attitude ({a.option}, {math.degrees(a.rate_limit_rad_s):g} deg/s, "
+        on = " with the engine on" if s["coasting_points"] else ""
+        lines = [
+            f"Attitude ({a.option}, {math.degrees(a.rate_limit_rad_s):g} deg/s, "
             f"{math.degrees(a.acceleration_limit_rad_s2):g} deg/s^2): mean power "
-            f"{s['mean_power']:.6f} (least {s['min_power']:.6f}) at {s['points']} points, the "
-            f"limits reached at {s['binding_points']}, +Z within {s['pointing_rad']:.1e} rad "
-            f"of the law at the mesh's points ({s['midpoint_pointing_rad']:.2g} rad between them)"
-        )
+            f"{s['mean_power']:.6f}, smallest power {s['min_power']:.6f}, at {s['points']} points.",
+            f"The spacecraft turns at a limit at {s['binding_points']} points.",
+            f"The angle from +Z to the thrust law{on} is at most {s['pointing_rad']:.1e} rad at "
+            f"the mesh points, and {s['midpoint_pointing_rad']:.2g} rad between them.",
+        ]
         if s["coasting_points"]:
-            line += (
-                f" wherever the engine thrusts, up to {s['coast_pointing_rad']:.2g} rad from it on "
-                f"the coasts ({s['coasting_points']} points coast)"
+            lines.append(
+                f"In the coasts of {s['coasting_points']} points, this angle is at most "
+                f"{s['coast_pointing_rad']:.2g} rad."
             )
         if self.alone_duration_days is not None:
-            line += f"; the transfer alone {self.alone_duration_days:.4f} days"
+            lines.append(
+                f"Without the attitude, the transfer takes {self.alone_duration_days:.4f} days."
+            )
         if s["iterations"] is not None:
             unconverged = s["points"] - s["converged"]
-            line += (
-                f"; {s['points']} solves, {s['iterations']} iterations in all"
-                f"{f', {unconverged} NOT converged' if unconverged else ', all converged'}"
+            lines.append(
+                f"The attitude took {s['points']} solves and {s['iterations']} iterations. "
+                f"{f'{unconverged} solves did NOT converge' if unconverged else 'All converged'}."
             )
         if s["refused"]:
             worst = max(
                 (v.demand for v in self.solves() if v.refused and v.demand is not None),
                 key=lambda d: d.rate_deg_s / d.reach_deg_s,
             )
-            line += (
-                f"; {s['refused']} of them answered infeasible at once, unsolved: no attitude "
-                f"within the limits follows the law there (at the most {worst.text()})"
+            lines.append(
+                f"At {s['refused']} points, the spacecraft cannot follow the thrust law within its "
+                f"limits. In the worst case, {worst.text()}."
             )
-        return line
+        return "\n".join(lines)
 
     def rows(self):
+        """Return the rows of `attitude.csv`, one for each point, in the order of `COLUMNS`."""
         for k, p in enumerate(self.points):
             r = p.revolution
             v = p.solve(k)
@@ -438,7 +506,9 @@ class Profile:
             ]
 
     def iteration_rows(self):
-        """attitude_iterations.csv's rows: each profile point's iterations (none for option 2)."""
+        """Return the rows of `attitude_iterations.csv`. With the option `"joint"`, there are no
+        rows.
+        """
         for k, p in enumerate(self.points):
             if p.together is not None:
                 continue
@@ -449,8 +519,7 @@ class Profile:
                 yield [k, p.index, *(int(v) if isinstance(v, bool) else v for v in values)]
 
     def to_json(self) -> dict:
-        """The profile as attitude.json has it: what a view of the attitude along the transfer
-        reads."""
+        """Return the attitude as a dictionary, as in `attitude.json`."""
         s = self.summary()
 
         def rounded(values, digits: int = 7) -> list:
@@ -523,7 +592,14 @@ class Profile:
 
 
 def kept(count: int, points: int) -> list[int]:
-    """Up to `points` indices of `count` design points, evenly spread, the first and last kept."""
+    """Return the indices of the points in the results, with equal distances.
+
+    The result always contains the first and the last point.
+
+    Arguments:
+        count: The number of points of the transfer.
+        points: The maximum number of points in the results.
+    """
     if count <= points:
         return list(range(count))
     return sorted({round(k * (count - 1) / (points - 1)) for k in range(points)})
@@ -554,12 +630,23 @@ def profile(
     max_iterations: int = 200,
     max_seconds: float | None = None,
 ) -> Profile:
-    """Option 1: each kept design point's revolution in attitude on the designed transfer, a solve
-    each over the threads. `heard` hears each point's solve as it ends (in the order they end),
-    with the number of points (the command line's log). `max_iterations` and
-    `max_seconds` bound each point's solve (the case's `settings.max_iterations` and
-    `settings.time_limit`, each solve's: a point cut short answers with the best point it met that
-    meets the constraints, its stop "time" or "iterations")."""
+    """Solve the attitude along a designed transfer, at each point separately.
+
+    `luneor.design.solve` calls this function if the option is `"profile"`.
+
+    Arguments:
+        attitude: The settings.
+        setup: The `TransferSetup` of lunorbit, from `luneor.design.setup_of`.
+        transfer: The `CollocatedTransfer` of lunorbit.
+        threads: The number of CPU threads. 0 uses all the cores.
+        heard: A function that luneor calls each time that a point is complete. Its arguments are
+            the `PointSolve` and the number of points. The points can be complete in any sequence.
+        max_iterations: The maximum number of iterations at each point.
+        max_seconds: The time limit at each point [s]. `None` sets no limit.
+
+    Returns:
+        The attitude at the points.
+    """
     indices = kept(int(transfer.states.shape[0]), attitude.points)
 
     def ended(k: int, revolution) -> None:
@@ -595,11 +682,26 @@ def joint(
     first: Callable[[PointSolve, int], None] | None = None,
     days: np.ndarray | None = None,
 ):
-    """Option 2: the transfer and every design point's attitude together. Returns lunorbit's
-    AttitudeTransfer and the profile at the kept points. `device`: the blocks' partials on the
-    threads ("cpu") or a CUDA device ("gpu", continuous thrust). `first` hears each point's
-    attitude solved alone as it ends (the joint solve's first guess), with the
-    number of points; `days` are the points' days (the designed transfer's on the same mesh)."""
+    """Solve the transfer and the attitude together.
+
+    `luneor.design.solve` calls this function if the option is `"joint"`.
+
+    Arguments:
+        attitude: The settings.
+        setup: The `TransferSetup` of lunorbit, from `luneor.design.setup_of`.
+        intervals: The number of intervals of the collocation mesh.
+        threads: The number of CPU threads. 0 uses all the cores.
+        max_seconds: The time limit [s]. `None` sets no limit.
+        progress: A function that lunorbit calls after each iteration, with a
+            `lunorbit.problem.SqpIteration`.
+        device: `"cpu"`, or `"gpu"` for a transfer with continuous thrust.
+        first: A function that luneor calls during the first guess, each time that the attitude at
+            one point is complete. Its arguments are the `PointSolve` and the number of points.
+        days: The time of each point from the start [days], for the records that `first` receives.
+
+    Returns:
+        The `AttitudeTransfer` of lunorbit, and the attitude at the points.
+    """
     count = 2 * intervals + 1
 
     def ended(k: int, revolution) -> None:

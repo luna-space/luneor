@@ -2,12 +2,18 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-# GTO to GEO: an all-electric geostationary satellite raising itself from the launcher's transfer
-# orbit (250 x 35786 km at 6 degrees, the apogee on the equator) to the geostationary orbit; 1000 kg,
-# 300 mN at 1600 s (two Hall thrusters). The fastest transfer on J2, the engine off in the Earth's
-# shadow; its law flown on J2, the shadow from the ephemeris in data/ (DE432s, which comes with the
-# package). `model: ../models/full.yaml` flies it in the full model, whose other public data
-# `luneor init` fetches (in a checkout, `python3 scripts/fetch_data.py`).
+#
+# A transfer from a geostationary transfer orbit (GTO) to the geostationary orbit (GEO).
+#
+# The satellite has a mass of 1000 kg and an electric engine of 300 mN with a specific impulse of
+# 1600 s. The start orbit is 250 km x 35786 km with an inclination of 6 degrees. Its apogee is near
+# the equator.
+#
+# The design finds the fastest transfer with J2. The engine is off in the shadow of the Earth.
+# luneor then propagates the thrust law in the built-in model with J2 and the shadow.
+#
+# To propagate in the full model, set `model: ../models/full.yaml`. Get its data files first: run
+# `luneor init`, or `python3 scripts/fetch_data.py` in a copy of the repository.
 kind: design
 name: GTO to GEO
 start:

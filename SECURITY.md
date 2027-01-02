@@ -1,11 +1,16 @@
 # Security
 
-Report a vulnerability in luneor privately, by email to info@lunaspace.eu, not in a public issue: what is affected,
-how to reproduce it, and the versions you tried. We acknowledge a report within five working days, agree a date for a
-fix and its disclosure with you, and credit you unless you ask us not to.
+Report a vulnerability by email to info@lunaspace.eu. Do not write a public issue about it. In the email, say:
 
-Fixes go into the latest release; earlier releases are not patched.
+- what the vulnerability affects
+- how we can reproduce it
+- which versions you tested.
 
-luneor reads the case and model files it is given and writes results into the directory it is told; `luneor init`
-and `scripts/fetch_data.py` download public data files over https from their publishers and check the fixed ones by
-their SHA-256.
+We reply in a maximum of five working days. We agree with you on a date for the correction and for its publication. We
+name you in the release notes, unless you ask us not to.
+
+We correct the latest release only.
+
+luneor reads the case files and the model files that you give it. It writes its results into the folder that you
+select. `luneor init` and `scripts/fetch_data.py` download public data files with HTTPS. They compare the SHA-256
+checksum of each file that does not change.

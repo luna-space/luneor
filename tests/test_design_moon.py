@@ -110,7 +110,7 @@ def test_a_spiral_down_designed_flown_and_solved_again(tmp_path):
     assert transfer.met
     assert 4.0 < transfer.duration_days < 5.5
     result = flown.fly(transfer)
-    assert "the Moon's equator at the start" in result.frame
+    assert "the equator of the Moon at the start" in result.frame
     off = result.reached_minus_target()
     assert abs(off["a_m"]) < 20e3, off
     assert abs(off["inclination_deg"]) < 0.5, off

@@ -1,6 +1,6 @@
 # `luneor.design`
 
-[Designing a transfer](../guide/design.md) in the guide shows these at work.
+The guide shows how to use this module: [Design a transfer](../guide/design.md).
 
 ```{eval-rst}
 .. automodule:: luneor.design
@@ -54,7 +54,7 @@
 .. autofunction:: luneor.design.case_of
 ```
 
-## The solve
+## The solution
 
 ```{eval-rst}
 .. autoclass:: luneor.design.Transfer
@@ -79,7 +79,7 @@
 .. autofunction:: luneor.design.fastest
 ```
 
-## The solver's log and diagnosis
+## The log and the diagnosis of the solver
 
 ```{eval-rst}
 .. autoclass:: luneor.design.Log
@@ -95,7 +95,7 @@
    :members:
 ```
 
-## Estimates before the solve
+## Estimates without the solver
 
 ```{eval-rst}
 .. autofunction:: luneor.design.expected_duration_days

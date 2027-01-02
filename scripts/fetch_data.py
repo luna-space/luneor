@@ -2,17 +2,22 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""Fetches the public data of the models (models/) into data/ (not in git, but for DE432s, which
-the example case needs and the repository has).
+"""Get the public data files of the models into the folder `data/`.
 
-    python3 scripts/fetch_data.py                  # what is missing; the EOP file when a week old
-    python3 scripts/fetch_data.py --refresh        # the EOP file again
-    python3 scripts/fetch_data.py --local DIR      # the fixed files from a directory that has them
+Example:
+    python3 scripts/fetch_data.py                  # get the files that are not in data/
+    python3 scripts/fetch_data.py --refresh        # also get the latest Earth orientation file
+    python3 scripts/fetch_data.py --local DIR      # copy the files that are in DIR
 
-The fixed files are checked by their SHA-256: a copy in the directory named with --local is used
-first, else the file is downloaded from its publisher; a publisher that does not answer leaves its
-files out, and the others are still fetched. The IERS EOP file (finals2000A.all) changes daily and
-has no fixed hash; its predictions reach about a year ahead.
+Git does not contain these files. The exception is `de432s.bsp`, which the example case needs.
+
+The script downloads each file from its publisher, and examines its SHA-256. If a publisher does not
+answer, the script continues with the other files. At the end, it shows the names of the files that
+it did not get.
+
+The file `finals2000A.all` contains the Earth orientation of the IERS. The IERS changes it each day,
+so it has no fixed SHA-256. The script downloads it again if it is more than one week old. Its
+predictions end approximately one year after the date of the file.
 """
 
 from __future__ import annotations
@@ -29,7 +34,10 @@ if importlib.util.find_spec("lunorbit") is None:
     # A Python without lunorbit (the system's): the checkout's own, which the gate makes.
     python = VENV / "bin" / "python"
     if Path(sys.prefix) == VENV or not python.is_file():
-        sys.exit("error: lunorbit is not installed; `bash scripts/check.sh` makes .venv with it")
+        sys.exit(
+            "error: this Python does not have lunorbit. Run `bash scripts/check.sh` to make .venv "
+            "with lunorbit."
+        )
     os.execv(python, [str(python), *sys.argv])  # noqa: S606
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -40,14 +48,24 @@ DATA = ROOT / "data"
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--refresh", action="store_true", help="download the EOP file again")
-    p.add_argument("--local", type=Path, help="a directory that may hold the fixed files")
+    p.add_argument(
+        "--refresh", action="store_true", help="download the Earth orientation file again"
+    )
+    p.add_argument(
+        "--local",
+        type=Path,
+        help="copy the files from this directory, if they are there and are correct",
+    )
     args = p.parse_args(argv)
     missing: list[str] = []
     for line in data.fetch(DATA, args.refresh, args.local, failures=missing):
         print(line)
     if missing:
-        print(f"error: not fetched: {', '.join(missing)}", file=sys.stderr)
+        print(
+            f"error: the script did not get these files: {', '.join(missing)}. Run the script "
+            "again to get them.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

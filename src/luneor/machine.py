@@ -2,8 +2,10 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The machine a run is computed on: its cores, its processor and its CUDA devices, recorded with
-each result (a solve's time is this machine's) and asked by `settings.device: gpu`."""
+"""Describe the computer: its CPU and its GPUs.
+
+Each result contains this description, because the calculation time depends on the computer.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +18,13 @@ import lunorbit
 
 
 def gpus() -> list[dict[str, Any]]:
-    """The CUDA devices lunorbit can solve on: each its index, name, compute capability,
-    multiprocessors and memory [bytes]; none where lunorbit's wheel has no CUDA, or the machine no
-    driver or device."""
+    """Return the GPUs that lunorbit can use.
+
+    Returns:
+        For each GPU, a dictionary with its index, its name, its compute capability, its number of
+        multiprocessors and its memory [bytes]. The list is empty if lunorbit has no CUDA, or if the
+        computer has no driver or no GPU.
+    """
     return list(lunorbit.cuda_devices()) if lunorbit.cuda else []
 
 
@@ -34,7 +40,13 @@ def _processor() -> str:
 
 
 def describe() -> dict[str, Any]:
-    """The cores this process may use (its affinity) and the machine's, the processor, the GPUs."""
+    """Return the description of the computer.
+
+    Returns:
+        A dictionary with the name of the CPU and the GPUs. It also contains the number of cores of
+        the computer and the number that this process can use. `lunorbit_cuda` is `True` if lunorbit
+        has CUDA.
+    """
     usable = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     return {
         "cores": usable,

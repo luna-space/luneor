@@ -111,7 +111,7 @@ def test_the_flight_section_reads(tmp_path):
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        ("flight:\n  model: none.yaml\n", r"flight.model: no model file .*none.yaml"),
+        ("flight:\n  model: none.yaml\n", r"flight.model: the file .*none.yaml does not exist"),
         (
             "flight:\n  epoch: 2027-03-01T00:00:00 UTC\n",
             r"flight.epoch: '2027-03-01T00:00:00 UTC': an epoch in TDB",
@@ -131,7 +131,7 @@ def test_flight_errors_name_the_place(tmp_path, extra, message):
 def test_case_one_flown_on_j2(case_one):
     f = flown.fly(case_one)
     assert f.model == "point mass and J2 (built in)"
-    assert f.frame.startswith("ICRF's axes")
+    assert f.frame.startswith("ICRF (")
     assert f.start_iterations <= 6
     assert len(f.t_days) == 460
     a, e, i = f.last()
@@ -146,7 +146,7 @@ def test_case_one_flown_on_j2(case_one):
     # The start's osculating state, in ICRF (the frame is ICRF's here), is about the mean orbit.
     assert np.linalg.norm(f.start_icrf[:3]) == pytest.approx(case_one.case.start.a_km, rel=1e-3)
     assert f.start_osculating.inclination_deg == pytest.approx(53.0, abs=0.05)
-    assert "flown in point mass and J2" in f.summary()
+    assert "Propagation in point mass and J2" in f.summary()
 
 
 def test_gto_to_geo_flown_on_j2():
@@ -185,7 +185,7 @@ def test_the_models_span_covers_the_coasts_at_either_end(case_one_file):
 
 
 def test_a_case_without_a_flight_is_not_flown(case_one):
-    with pytest.raises(design.DesignError, match="nowhere to fly"):
+    with pytest.raises(design.DesignError, match="the case has no flight"):
         flown.fly(
             dataclasses.replace(case_one, case=dataclasses.replace(case_one.case, flight=None))
         )
@@ -218,7 +218,7 @@ def test_results_with_the_flight(case_one, case_one_file, tmp_path):
     assert len(rows) - 1 == len(f.t_days)
     assert float(rows[-1][0]) == pytest.approx(f.t_days[-1])
     report = (out / "report.html").read_text()
-    assert "<h2>The law flown</h2>" in report and "Reached − target" in report
+    assert "<h2>The flight</h2>" in report and "Reached − target" in report
     # The charts' titles are in plotly's JSON, non-ASCII escaped.
     assert "Flight \\u2212 design: semi-major axis" in report
     assert "flight.csv" in report
@@ -228,7 +228,7 @@ def test_the_command_line_flies(case_one_file, tmp_path, capsys):
     out = tmp_path / "case1"
     assert main(["design", str(case_one_file), "-o", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "flown in point mass and J2" in printed and "flight.csv" in printed
+    assert "Propagation in point mass and J2" in printed and "flight.csv" in printed
     assert (out / "flight.csv").is_file()
 
 
@@ -244,7 +244,7 @@ def test_gto_to_geo_in_the_full_model():
         case, flight=design.Flight(model=str(FULL), epoch="2027-01-01T00:00:00 TDB")
     )
     f = flown.fly(design.fastest(case))
-    assert f.frame == "the Earth's equator at the start"
+    assert f.frame == "the equator of the Earth at the start"
     assert f.start_iterations <= 10
     assert len(f.t_days) == 109
     # The Sun and the Moon move e and i (lunorbit spec 0028 test 25): within a few per mille of e,

@@ -1,11 +1,16 @@
 # Changelog
 
-What changed for a user of the package, the command line or the case files. Versions follow semantic versioning; before
-1.0.0 a minor version may change the interface.
+This page lists the changes of the package, the command line and the case files. The newest version is first. The
+versions follow semantic versioning. Before version 1.0.0, a minor version can change the interface.
 
 ## Unreleased
 
 - On lunorbit 0.93.0.
+- The documentation, the docstrings and the messages have short, simple sentences. They follow the
+  [writing style of lunorbit](https://github.com/luna-space/lunorbit/blob/main/docs/writing-style.md).
+- `luneor design`, `luneor sweep` and `luneor budget` print their results with one sentence on each line. The methods
+  `summary()` return the same text. The numbers did not change.
+- The report lists all the forces of the design. Before, the row "Forces" always showed only J2.
 
 ## 0.1.4 (2027-01-01)
 

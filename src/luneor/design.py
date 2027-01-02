@@ -2,13 +2,17 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The design tool: the fastest many-revolution low-thrust transfer between two orbits.
+"""Design a low-thrust transfer with many revolutions between two orbits.
 
-A transfer is designed on orbit-averaged dynamics (the mean elements over each revolution, J2's
-secular rates) by lunorbit's collocation and LUNOPT's sparse SQP, which comes with lunorbit. The
-thrust is on throughout and its direction follows the primer vector of five costates given at nodes
-in time, so the answer is both a transfer and the law that flies it. Either orbit may be eccentric.
+The design uses averaged dynamics: the state is the mean orbit and the mass, and the forces are
+averages over each revolution. lunorbit changes the design into an optimisation problem with
+collocation. The solver LUNOPT, which is a part of lunorbit, solves this problem.
 
+The result is the transfer and its thrust law. The thrust law gives the direction of the thrust at
+each point of each revolution. It comes from five costates, which are known at a small number of
+nodes in time. The start and the target can be circular or eccentric orbits.
+
+Example:
     from luneor import design
 
     case = design.Case(
@@ -22,8 +26,10 @@ in time, so the answer is both a transfer and the law that flies it. Either orbi
     print(transfer.summary())
     transfer.write("results/gto-geo")
 
-Orbits are mean elements. In Python the names carry the units (`a_km`, `thrust_mn`); in a case
-file the values do (`apogee_altitude: 35786 km`, `thrust: 300 mN`, lunorbit's unit grammar).
+Notes:
+    - All orbits are in mean elements.
+    - In Python, the name of a value contains its unit: `a_km`, `thrust_mn`. In a case file, the
+      value has its unit: `thrust: 300 mN`.
 """
 
 from __future__ import annotations
@@ -53,14 +59,17 @@ KIND = tables.DESIGN
 
 
 class DesignError(RuntimeError):
-    """A case the tool cannot design: the reason is in the message."""
+    """luneor cannot do the design, or a calculation that starts from it. The message gives the
+    reason.
+    """
 
 
 def _from_altitudes(perigee_km: float, apogee_km: float, body: Body) -> tuple[float, float]:
     """The semi-major axis and the eccentricity of an orbit's perigee and apogee altitudes."""
     if not 0.0 < perigee_km <= apogee_km:
         raise ValueError(
-            f"perigee {perigee_km} km and apogee {apogee_km} km: 0 < perigee <= apogee"
+            f"The perigee altitude is {perigee_km} km and the apogee altitude is {apogee_km} km. "
+            "The perigee altitude must be more than 0 km and not more than the apogee altitude."
         )
     rp, ra = body.radius_km + perigee_km, body.radius_km + apogee_km
     return 0.5 * (rp + ra), (ra - rp) / (ra + rp)
@@ -68,9 +77,16 @@ def _from_altitudes(perigee_km: float, apogee_km: float, body: Body) -> tuple[fl
 
 @dataclass(frozen=True)
 class Orbit:
-    """An orbit's mean elements: the semi-major axis [km], the eccentricity, and the inclination,
-    the node (right ascension of the ascending node) and the argument of perigee [deg]. The start's
-    node may be free (None): the design chooses it, the launcher's to deliver (`solve`)."""
+    """The mean elements of an orbit.
+
+    Attributes:
+        a_km: The semi-major axis [km].
+        e: The eccentricity.
+        inclination_deg: The inclination [deg].
+        node_deg: The right ascension of the ascending node [deg]. For a start orbit, `None` makes
+            it a free value, and the design finds it.
+        argument_of_perigee_deg: The argument of perigee [deg].
+    """
 
     a_km: float
     e: float = 0.0
@@ -82,7 +98,14 @@ class Orbit:
     def circular(
         cls, altitude_km: float, inclination_deg: float, node_deg: float = 0.0, body: Body = EARTH
     ) -> Orbit:
-        """A circular orbit at an altitude above the body's equatorial radius."""
+        """Return a circular orbit at an altitude.
+
+        Arguments:
+            altitude_km: The altitude above the equatorial radius of the body [km].
+            inclination_deg: The inclination [deg].
+            node_deg: The right ascension of the ascending node [deg].
+            body: The central body. The default is the Earth.
+        """
         return cls(body.radius_km + altitude_km, 0.0, inclination_deg, node_deg)
 
     @classmethod
@@ -95,24 +118,49 @@ class Orbit:
         argument_of_perigee_deg: float = 0.0,
         body: Body = EARTH,
     ) -> Orbit:
-        """An orbit of perigee and apogee altitudes, such as a GTO of 250 x 35786 km."""
+        """Return an orbit from the altitudes of its perigee and its apogee.
+
+        Arguments:
+            perigee_altitude_km: The altitude of the perigee above the equatorial radius of the body
+                [km].
+            apogee_altitude_km: The altitude of the apogee above the equatorial radius of the body
+                [km].
+            inclination_deg: The inclination [deg].
+            node_deg: The right ascension of the ascending node [deg].
+            argument_of_perigee_deg: The argument of perigee [deg].
+            body: The central body. The default is the Earth.
+
+        Raises:
+            ValueError: The perigee altitude is not positive, or it is more than the apogee
+                altitude.
+
+        Example:
+            gto = design.Orbit.from_altitudes(250, 35786, inclination_deg=6)
+        """
         a, e = _from_altitudes(perigee_altitude_km, apogee_altitude_km, body)
         return cls(a, e, inclination_deg, node_deg, argument_of_perigee_deg)
 
     def altitudes_km(self, body: Body = EARTH) -> tuple[float, float]:
-        """The perigee's and the apogee's altitudes."""
+        """Return the altitudes of the perigee and of the apogee above the equatorial radius
+        [km].
+        """
         return self.a_km * (1 - self.e) - body.radius_km, self.a_km * (1 + self.e) - body.radius_km
 
 
 @dataclass(frozen=True)
 class Range:
-    """An element's range: its minimum and maximum, either None where open."""
+    """The permitted range of one element.
+
+    Attributes:
+        minimum: The minimum. `None` sets no minimum.
+        maximum: The maximum. `None` sets no maximum.
+    """
 
     minimum: float | None = None
     maximum: float | None = None
 
     def clamp(self, value: float) -> float:
-        """The value within the range."""
+        """Return the value in the range that is nearest to `value`."""
         if self.minimum is not None:
             value = max(value, self.minimum)
         if self.maximum is not None:
@@ -122,11 +170,26 @@ class Range:
 
 @dataclass(frozen=True)
 class PathConstraints:
-    """Path constraints: each a range held at every point of the collocation's mesh, None where not
-    bounded. On the mean elements, as the averaged state's: the osculating perigee dips below the
-    mean one by the short-period terms (kilometres in LEO), a margin the case states. The mesh is
-    refined until they hold between the points too, within the mesh tolerances (the altitudes and a
-    within the semi-major axis's)."""
+    """The limits on the mean orbit during the full transfer.
+
+    Each limit is a `Range`. The default `None` sets no limit.
+
+    Attributes:
+        perigee_altitude_km: The altitude of the perigee [km].
+        apogee_altitude_km: The altitude of the apogee [km].
+        semi_major_axis_km: The semi-major axis [km].
+        eccentricity: The eccentricity.
+        inclination_deg: The inclination [deg].
+
+    Notes:
+        - The limits apply to the mean elements. The osculating perigee can be lower than the mean
+          perigee, because of the short-period terms. In a low orbit, the difference is some
+          kilometres. Add this margin to your limit.
+        - The constraints apply at each point of the collocation mesh. If the transfer violates a
+          limit between the points, luneor refines the mesh. The mesh tolerances of `Settings` are
+          the permitted violation.
+        - `Transfer.path_excursions` gives the largest violation between the points.
+    """
 
     perigee_altitude_km: Range | None = None
     apogee_altitude_km: Range | None = None
@@ -134,7 +197,7 @@ class PathConstraints:
     eccentricity: Range | None = None
     inclination_deg: Range | None = None
 
-    #: The case file's key, the attribute, lunorbit's function: in the file's order.
+    # The case file's key, the attribute, lunorbit's function: in the file's order.
     KEYS = (
         ("perigee_altitude", "perigee_altitude_km", "perigee_radius"),
         ("apogee_altitude", "apogee_altitude_km", "apogee_radius"),
@@ -144,7 +207,7 @@ class PathConstraints:
     )
 
     def bounded(self) -> tuple[tuple[str, Range], ...]:
-        """The constraints given, (case key, range), in the file's order."""
+        """Return the limits that are set, as pairs of the key in the case file and the range."""
         out = []
         for key, attribute, _ in self.KEYS:
             r = getattr(self, attribute)
@@ -155,20 +218,38 @@ class PathConstraints:
 
 @dataclass(frozen=True)
 class Target:
-    """The target's mean semi-major axis [km], inclination [deg] and eccentricity, each with a
-    tolerance; its argument of perigee and node [deg] where given, else free (None). The phase is
-    free. An equatorial target has no node: its argument of perigee is the longitude of perigee.
+    """The orbit at the end of the transfer, in mean elements.
 
-    The node is the target plane's at the start. With `drift` "j2" (the default, where the forces
-    have J2) it moves at the target orbit's own J2 rate over the transfer, as a real plane does, so
-    that an arrival later meets the plane where it has gone; "none" keeps it fixed. The argument of
-    perigee is the arrival's: a frozen-eccentricity orbit holds its perigee, J3 balancing J2, which
-    the averaged dynamics do not carry yet.
+    You can give the semi-major axis, the eccentricity and the inclination as a value or as a range.
+    For a range, set the value to `None` and give the `Range`. If you set the value to `None` and
+    give no range, the element is free, and the design finds it.
 
-    The semi-major axis, the inclination and the eccentricity may each be free (None) or within a
-    range (None, and its `Range`) in place of a value: the design chooses them. Where a value is
-    needed before the design (the estimates, J2's drift), `aimed` gives the start's, within the
-    range."""
+    Attributes:
+        a_km: The semi-major axis [km].
+        inclination_deg: The inclination [deg].
+        e: The eccentricity. The default is 0.
+        argument_of_perigee_deg: The argument of perigee at the arrival [deg]. The default `None`
+            makes it free.
+        node_deg: The right ascension of the ascending node at the start of the transfer [deg]. The
+            default `None` makes it free.
+        tolerance_a_m: The tolerance of the semi-major axis [m].
+        tolerance_e: The tolerance of the eccentricity.
+        tolerance_inclination_deg: The tolerance of the inclination [deg]. The default is 1e-6 rad.
+        drift: How the plane of the target moves. With `"j2"`, `node_deg` changes during the
+            transfer at the J2 rate of the target orbit. With `"none"`, the plane does not move.
+        a_range_km: The range of the semi-major axis [km].
+        e_range: The range of the eccentricity.
+        inclination_range_deg: The range of the inclination [deg].
+
+    Raises:
+        ValueError: `drift` is not `"j2"` or `"none"`.
+
+    Notes:
+        - The position of the spacecraft along the target orbit is always free.
+        - An equatorial target has no ascending node. Its argument of perigee is the longitude of
+          perigee.
+        - The plane moves only if the forces of the case include J2.
+    """
 
     a_km: float | None
     inclination_deg: float | None
@@ -184,8 +265,17 @@ class Target:
     inclination_range_deg: Range | None = None
 
     def aimed(self, start: Orbit) -> tuple[float, float, float]:
-        """The target's a [km], e and inclination [deg], each the start's where free and within
-        its range where it has one (lunorbit's first guess aims the same way)."""
+        """Return the elements of the target for the estimates before the design.
+
+        If an element is free, the function uses the value of the start orbit. If it has a range,
+        the function uses the value in the range that is nearest to the start orbit.
+
+        Arguments:
+            start: The start orbit.
+
+        Returns:
+            The semi-major axis [km], the eccentricity and the inclination [deg].
+        """
 
         def one(value: float | None, span: Range | None, own: float) -> float:
             if value is not None:
@@ -200,7 +290,7 @@ class Target:
 
     def __post_init__(self) -> None:
         if self.drift not in ("j2", "none"):
-            raise ValueError(f"drift '{self.drift}': j2 or none")
+            raise ValueError(f"drift is '{self.drift}'. It must be 'j2' or 'none'.")
 
     @classmethod
     def circular(
@@ -210,6 +300,15 @@ class Target:
         node_deg: float | None = None,
         body: Body = EARTH,
     ) -> Target:
+        """Return a circular target at an altitude.
+
+        Arguments:
+            altitude_km: The altitude above the equatorial radius of the body [km].
+            inclination_deg: The inclination [deg].
+            node_deg: The right ascension of the ascending node at the start of the transfer [deg].
+                The default `None` makes it free.
+            body: The central body. The default is the Earth.
+        """
         return cls(body.radius_km + altitude_km, inclination_deg, node_deg=node_deg)
 
     @classmethod
@@ -222,14 +321,37 @@ class Target:
         node_deg: float | None = None,
         body: Body = EARTH,
     ) -> Target:
+        """Return a target from the altitudes of its perigee and its apogee.
+
+        Arguments:
+            perigee_altitude_km: The altitude of the perigee above the equatorial radius of the body
+                [km].
+            apogee_altitude_km: The altitude of the apogee above the equatorial radius of the body
+                [km].
+            inclination_deg: The inclination [deg].
+            argument_of_perigee_deg: The argument of perigee at the arrival [deg]. The default
+                `None` makes it free.
+            node_deg: The right ascension of the ascending node at the start of the transfer [deg].
+                The default `None` makes it free.
+            body: The central body. The default is the Earth.
+
+        Raises:
+            ValueError: The perigee altitude is not positive, or it is more than the apogee
+                altitude.
+        """
         a, e = _from_altitudes(perigee_altitude_km, apogee_altitude_km, body)
         return cls(a, inclination_deg, e, argument_of_perigee_deg, node_deg)
 
 
 @dataclass(frozen=True)
 class Spacecraft:
-    """The mass at the start [kg], and the engine's constant thrust [mN] and specific impulse
-    [s]."""
+    """The mass and the engine of the spacecraft.
+
+    Attributes:
+        mass_kg: The mass at the start of the transfer [kg].
+        thrust_mn: The thrust [mN]. It is constant.
+        isp_s: The specific impulse [s]. It is constant.
+    """
 
     mass_kg: float
     thrust_mn: float
@@ -237,6 +359,7 @@ class Spacecraft:
 
     @property
     def exhaust_km_s(self) -> float:
+        """The exhaust velocity [km/s]."""
         return G0_KM_S2 * self.isp_s
 
 
@@ -248,20 +371,32 @@ DEVICES = tables.DEVICES
 
 @dataclass(frozen=True)
 class Operations:
-    """How the thrust is flown over each revolution.
+    """When the engine is on during each revolution.
 
-    thrust_fraction: the share of each revolution's time the engine thrusts (1: on throughout).
-        Below one the thrust comes in arcs, the coasts placed by `coasts`.
-    coasts: "nodes" (the default): thrust arcs centred on the orbit's nodes, the coasts at the
-        antinodes, where a turn gains least: two arcs a revolution. "effectivity": the coasts where
-        the thrust is least effective (the optimal placement; for eccentric orbits: near circular
-        ones it makes the solver ill-conditioned).
-    eclipses: "coast" (the default): the engine off in the Earth's shadow, the Sun's place at the
-        start's epoch; the thrust fraction is the share of the time in the light. "thrust": the
-        engine thrusts through the shadow.
-    sun_exclusion_deg: the thrust's line held at least this angle off the Sun's line, towards the
-        Sun or away from it, wherever the engine thrusts (a path constraint over each mesh point's
-        revolution and places inside each interval; 10 deg the usual); 0: none.
+    Attributes:
+        thrust_fraction: The part of the time of each revolution with the engine on. It is more than
+            0 and not more than 1. If it is less than 1, the engine has coasts in each revolution.
+        coasts: Where the coasts are. `"nodes"` puts the thrust arcs at the ascending node and the
+            descending node. Use it for almost circular orbits. `"effectivity"` puts the coasts
+            where the thrust has the smallest effect. Use it for eccentric orbits.
+        thrust_fraction_min: The minimum of the thrust fraction, if it is a free value
+            (`Objective`).
+        thrust_fraction_max: The maximum of the thrust fraction, if it is a free value.
+        eclipses: With `"coast"`, the engine is off in the shadow of the central body. Then the
+            thrust fraction is a part of the time in sunlight. With `"thrust"`, the engine is also
+            on in the shadow.
+        sun_exclusion_deg: The minimum angle between the thrust and the Sun line, from 0 to 60
+            [deg]. The Sun line is the line from the spacecraft to the Sun. 10 degrees is a usual
+            value. The default 0 sets no limit.
+
+    Raises:
+        ValueError: A value is not in its range, or a text is not one of the options.
+
+    Notes:
+        - The Sun exclusion applies to a thrust to the Sun and to a thrust away from the Sun, each
+          time that the engine is on. It is a constraint on the thrust law and does not switch the
+          engine off.
+        - With almost circular orbits, `"effectivity"` can prevent convergence of the solver.
     """
 
     thrust_fraction: float = 1.0
@@ -273,45 +408,63 @@ class Operations:
 
     def __post_init__(self) -> None:
         if not 0.0 < self.thrust_fraction <= 1.0:
-            raise ValueError(f"thrust fraction {self.thrust_fraction}: in (0, 1]")
+            raise ValueError(
+                f"thrust_fraction is {self.thrust_fraction}. It must be more than 0 and not more "
+                "than 1."
+            )
         if self.coasts not in PLACEMENTS:
-            raise ValueError(f"coasts '{self.coasts}': one of {', '.join(PLACEMENTS)}")
+            raise ValueError(
+                f"coasts is '{self.coasts}'. It must be one of: {', '.join(PLACEMENTS)}."
+            )
         if self.eclipses not in ECLIPSES:
-            raise ValueError(f"eclipses '{self.eclipses}': one of {', '.join(ECLIPSES)}")
+            raise ValueError(
+                f"eclipses is '{self.eclipses}'. It must be one of: {', '.join(ECLIPSES)}."
+            )
         if not 0.0 < self.thrust_fraction_min <= self.thrust_fraction_max < 1.0:
             raise ValueError(
-                f"thrust fraction bounds {self.thrust_fraction_min} to {self.thrust_fraction_max}: "
-                "within (0, 1), the lower not above the upper"
+                f"thrust_fraction_min is {self.thrust_fraction_min} and thrust_fraction_max is "
+                f"{self.thrust_fraction_max}. Both must be more than 0 and less than 1, and the "
+                "minimum must not be more than the maximum."
             )
         if not 0.0 <= self.sun_exclusion_deg <= 60.0:
-            raise ValueError(f"Sun exclusion {self.sun_exclusion_deg} deg: within [0, 60]")
+            raise ValueError(
+                f"sun_exclusion_deg is {self.sun_exclusion_deg}. It must be from 0 to 60 degrees."
+            )
 
     @property
     def coasting(self) -> bool:
+        """`True` if the thrust fraction is less than 1."""
         return self.thrust_fraction < 1.0
 
     @property
     def shadowed(self) -> bool:
-        """The engine off in the Earth's shadow."""
+        """`True` if the engine is off in the shadow of the central body."""
         return self.eclipses == "coast"
 
     @property
     def excluding(self) -> bool:
-        """The thrust's line held off the Sun's."""
+        """`True` if the case has a Sun exclusion."""
         return self.sun_exclusion_deg > 0.0
 
 
 @dataclass(frozen=True)
 class Objective:
-    """What the design minimises.
+    """The quantity that the design minimises.
 
-    minimise: "time" (the default): the fastest transfer at the operations' thrust fraction, the
-        arrival free. "propellant": the least propellant for a given duration, the thrust fraction
-        free within the operations' bounds, so that the arrival is kept (the replan of a fixed
-        arrival).
-    duration_days: the given duration (with "propellant").
-    fraction: with "propellant": one per law node ("nodes", the default), free to vary along the
-        transfer, or "one" fraction for the whole transfer (an operator's "from now on, 83 %").
+    Attributes:
+        minimise: With `"time"`, the design finds the fastest transfer with the thrust fraction of
+            `Operations`. With `"propellant"`, it finds the transfer with the least propellant for a
+            given duration. Then the thrust fraction is a free value between the limits of
+            `Operations`.
+        duration_days: The duration of the transfer [days]. You must give it with `"propellant"`.
+            You cannot give it with `"time"`.
+        fraction: The form of a free thrust fraction. `"nodes"` gives one fraction for each costate
+            node, and the fraction is linear in time between the nodes. `"one"` gives one fraction
+            for the full transfer.
+
+    Raises:
+        ValueError: A text is not one of the options, or `duration_days` does not agree with
+            `minimise`.
     """
 
     minimise: str = "time"
@@ -320,21 +473,33 @@ class Objective:
 
     def __post_init__(self) -> None:
         if self.minimise not in ("time", "propellant"):
-            raise ValueError(f"minimise '{self.minimise}': time or propellant")
+            raise ValueError(f"minimise is '{self.minimise}'. It must be 'time' or 'propellant'.")
         if self.fraction not in ("one", "nodes"):
-            raise ValueError(f"fraction '{self.fraction}': one or nodes")
+            raise ValueError(f"fraction is '{self.fraction}'. It must be 'one' or 'nodes'.")
         given = self.duration_days is not None
         if given != (self.minimise == "propellant"):
-            raise ValueError("a duration with the least propellant, and only with it")
+            raise ValueError(
+                f"minimise is '{self.minimise}' and duration_days is {self.duration_days}. Give "
+                "duration_days if minimise is 'propellant', and only then."
+            )
         if given and not self.duration_days > 0.0:
-            raise ValueError(f"duration {self.duration_days} days: positive")
+            raise ValueError(f"duration_days is {self.duration_days}. It must be more than 0.")
 
 
 @dataclass(frozen=True)
 class Drag:
-    """Drag in the averaged dynamics: the spacecraft's c_D and area, and an exponential atmosphere
-    rotating with the body (by default the full model's, `models/full.yaml`: 6.967e-13 kg/m^3 at 500
-    km, a scale height of 63.822 km)."""
+    """The drag in the averaged dynamics.
+
+    The density of the atmosphere is an exponential function of the height. The atmosphere rotates
+    with the body. The default atmosphere is the one of the file `models/full.yaml`.
+
+    Attributes:
+        cd: The drag coefficient.
+        area_m2: The area of the spacecraft [m^2].
+        reference_height_km: The height at which you give the density [km].
+        reference_density_kg_m3: The density at the reference height [kg/m^3].
+        scale_height_km: The scale height of the atmosphere [km].
+    """
 
     cd: float
     area_m2: float
@@ -345,48 +510,67 @@ class Drag:
 
 @dataclass(frozen=True)
 class Forces:
-    """What the averaged dynamics include besides the central body: J2's secular rates, and averaged
-    numerically J3, drag, the Sun and the Moon (their places by lunorbit's low-precision series at
-    the transfer's epoch, `Case.start_epoch`)."""
+    """The forces of the averaged dynamics. The point mass of the central body is always included.
+
+    Attributes:
+        j2: The secular effect of the J2 term of the central body.
+        j3: The effect of the J3 term of the central body.
+        drag: The drag. The default `None` sets no drag.
+        sun: The gravity of the Sun.
+        moon: The gravity of the Moon, for a transfer about the Earth.
+        earth: The gravity of the Earth, for a transfer about the Moon.
+
+    Notes:
+        The positions of the Sun, the Moon and the Earth come from analytical series of low
+        precision. The transfer starts at `Case.start_epoch`.
+    """
 
     j2: bool = True
     j3: bool = False
     drag: Drag | None = None
     sun: bool = False
-    moon: bool = False  # about the Earth
-    earth: bool = False  # about the Moon
+    moon: bool = False
+    earth: bool = False
 
 
 @dataclass(frozen=True)
 class Settings:
-    """How the transfer is solved.
+    """The settings of the optimisation problem and of the solver.
 
-    nodes: the costate nodes, uniform in time (the law's freedom).
-    intervals: the collocation's mesh, a multiple of nodes - 1; None chooses it from the expected
-        duration (about two days an interval, at least four per node interval) and refines it.
-    refine: double the mesh until the law flown by an integrator arrives where the collocation says
-        within the mesh tolerances (at most three times): the transcription's error, measured. By
-        default 100 m in a, 1e-5 in e and 0.001 deg in i, well below what the averaged model itself
-        misses by against a flight in a full model (hundreds of metres): a tenth of the target's
-        tolerances refined a 139-day transfer to 288 intervals for 15 s of its duration.
-    samples: points over a revolution in the averaging; None: 64 with the thrust on throughout, 256
-        with coasts (the switch needs them).
-    switch_width: the coasts' switch, smoothed over this share of its score's spread (the bias falls
-        as its square).
-    threads: 0 uses every core.
-    device: where the collocation's points' partials and curvature are computed: "cpu" (the threads)
-        or "gpu" (a CUDA device: lunorbit's wheel with CUDA), every transfer but the attitude
-        designed with it with coasts. The KKT system, the line search and the law flown stay on the
-        CPU.
-    time_limit_s: each solve's time limit (LUNOPT's `max_seconds`): the solver
-    stops
-        at the first iteration begun after it and answers with the best point met that meets the
-        target, where the last does not or is worse (its stop `time`); None: no limit.
-    place_rounds: with a Sun exclusion, the rounds of places added where the thrust's line crosses
-        into it between the places it is held at: it is held first at the law's nodes, and each
-        round adds the worst sixteenth of each interval where it is crossed and solves again from
-        the answer; 0: the nodes alone. (Held at every point from the start, a GTO to GEO at 15 deg
-        stalled infeasible; from the nodes in 8 rounds it converges.)
+    Attributes:
+        nodes: The number of costate nodes. The nodes have equal distances in time. With more nodes,
+            the thrust law can change faster.
+        intervals: The number of intervals of the collocation mesh. It must be a multiple of `nodes
+            - 1`. With `None`, luneor selects it from the expected duration: approximately one
+            interval for two days, and a minimum of four intervals between two costate nodes.
+        refine: With `True`, luneor examines the mesh after each run of the solver. If the mesh is
+            not accurate, luneor doubles the number of intervals and solves again, a maximum of
+            three times.
+        samples: The number of points on each revolution for the averages. With `None`, it is 64. It
+            is 256 if the case has coasts, eclipses or a Sun exclusion.
+        switch_width: The width of the smooth switch between thrust and coast. The unit is the
+            standard deviation, over the revolution, of the function that places the coasts. The
+            error that the smooth switch causes decreases with the square of the width.
+        threads: The number of CPU threads. 0 uses all the cores.
+        device: Where lunorbit calculates the derivatives at the points of the mesh. `"cpu"` uses
+            the CPU threads. `"gpu"` uses an NVIDIA GPU.
+        max_iterations: The maximum number of iterations in each run of the solver.
+        time_limit_s: The time limit of each run of the solver [s]. `None` sets no limit.
+        mesh_tolerance_a_m: The permitted error of the mesh in the semi-major axis [m].
+        mesh_tolerance_e: The permitted error of the mesh in the eccentricity.
+        mesh_tolerance_inclination_deg: The permitted error of the mesh in the inclination [deg].
+        place_rounds: The maximum number of rounds that add places for the Sun exclusion.
+
+    Notes:
+        - To find the error of the mesh, luneor propagates the thrust law in the averaged dynamics
+          with an integrator. Then it compares the last state with the last state of the
+          collocation.
+        - At the time limit, the solver stops after the current iteration. The result is then the
+          best point that reaches the target, if there is one.
+        - The Sun exclusion applies first at the costate nodes only. After each round, luneor finds
+          the places between them where the thrust violates the limit. It adds these places and
+          solves again.
+        - With `Attitude.option` set to `"joint"`, the GPU supports only continuous thrust.
     """
 
     nodes: int = 10
@@ -410,14 +594,16 @@ BUILT_IN_MODEL = tables.BUILT_IN_MODEL
 
 @dataclass(frozen=True)
 class Resolve:
-    """How the design is solved again in its flight's model by multiple shooting
-    (`luneor.resolved`).
+    """How luneor solves the design again with multiple shooting (`luneor.resolved`).
 
-    segment_days: the segments' length (their inner boundaries fixed at the first guess's epochs).
-    stages: the target approached in that many steps from where the first guess arrives (a real
-        gravity field moves it off the target), each solved for the target alone, then the fastest.
-    max_iterations, time_limit_s: the solve's limits (no time limit: none).
-    rtol: the flights' tolerance, relative and absolute.
+    Attributes:
+        segment_days: The duration of each segment [days].
+        stages: The number of stages. In the full dynamics, the first guess does not end at the
+            target. The stages move the target in steps from the end of the first guess to the true
+            target.
+        max_iterations: The maximum number of iterations of the solver.
+        time_limit_s: The time limit of the solver [s]. `None` sets no limit.
+        rtol: The relative and the absolute tolerance of the propagation.
     """
 
     segment_days: float = 1.0
@@ -429,30 +615,63 @@ class Resolve:
 
 @dataclass(frozen=True)
 class Flight:
-    """Where the designed law is flown (`luneor.flown`).
+    """The model in which luneor propagates the thrust law after the design (`luneor.flown`).
 
-    model: "j2" (the central body's point mass and J2, built in, no data files), or the path of an
-        lunorbit model file (its span and the spacecraft's mass are set for the flight).
-    epoch: the start, in TDB ("2027-01-01T00:00:00 TDB"): where the Earth's orientation and the
-        Sun and the Moon are.
-    true_longitude_deg: where on the start orbit the thrust starts (the osculating true longitude,
-        node + argument of perigee + true anomaly).
-    dynamics, axes: where the model file is a universe of lunorbit's (`kind: universe`): the one
-        of its dynamics that is the model (none: its first about the body) and its axes that are
-        the transfer's frame, taken at the start (none: its equator of the body).
+    Attributes:
+        model: `"j2"` is the built-in model: the point mass and J2 of the central body. You can also
+            give the path of a model file or of a universe document of lunorbit.
+        epoch: The epoch of the start, in TDB.
+        true_longitude_deg: The position on the start orbit at which the transfer starts [deg]. It
+            is the osculating true longitude: the sum of the ascending node, the argument of perigee
+            and the true anomaly.
+        resolve: The settings to solve the design again in this model. With the default `None`,
+            luneor does not solve it again.
+        dynamics: Only for a universe document: the name of the dynamics to use. With the default
+            `None`, luneor uses the first dynamics about the central body.
+        axes: Only for a universe document: the name of the axes of the transfer. luneor uses their
+            directions at the start. With the default `None`, luneor uses the first equator axes of
+            the central body, or ICRF if the document has none. For a transfer about the Moon, do
+            not set it.
+
+    Notes:
+        - luneor sets the span of the model to the duration of the flight, and the mass to the mass
+          of the case.
+        - If the engine is off in eclipses, the built-in model also needs the ephemeris `de432s.bsp`
+          for the position of the Sun. This file comes with luneor.
     """
 
     model: str = BUILT_IN_MODEL
     epoch: str = "2027-01-01T00:00:00 TDB"
     true_longitude_deg: float = 0.0
-    resolve: Resolve | None = None  # the design solved again in this model (`resolved`)
+    resolve: Resolve | None = None
     dynamics: str | None = None
     axes: str | None = None
 
 
 @dataclass(frozen=True)
 class Case:
-    """A transfer to design, and where its law is flown (None: it is not)."""
+    """A transfer to design.
+
+    Attributes:
+        start: The start orbit.
+        target: The target orbit.
+        spacecraft: The mass and the engine.
+        forces: The forces of the averaged dynamics.
+        settings: The settings of the solver.
+        name: The name of the transfer in the results.
+        body: The central body. The default is the Earth.
+        flight: The model in which luneor propagates the thrust law after the design. With the
+            default `None`, luneor does the design only.
+        operations: When the engine is on during each revolution.
+        objective: The quantity that the design minimises.
+        epoch: The epoch of the start, in TDB. It sets the positions of the Sun and the Moon. With
+            the default `None`, luneor uses `start_epoch`.
+        path: The limits on the mean orbit during the transfer.
+        attitude: The settings of the attitude (`luneor.attitude`). With the default `None`, luneor
+            does not calculate the attitude.
+        frame: Only for a transfer about the Moon: the axes of the equator of the Moon at the start.
+            Each row is one axis in ICRF. `read_case` sets it.
+    """
 
     start: Orbit
     target: Target
@@ -464,34 +683,33 @@ class Case:
     flight: Flight | None = None
     operations: Operations = field(default_factory=Operations)
     objective: Objective = field(default_factory=Objective)
-    #: The transfer's start (TDB): where the Sun and the Moon are; None: the flight's, or 2027.
     epoch: str | None = None
     path: PathConstraints = field(default_factory=PathConstraints)
-    #: The attitude along the transfer (`luneor.attitude`); None: none.
     attitude: attitude_.Attitude | None = None
-    #: About the Moon, the transfer's frame (the Moon's equator at the start) as rows in ICRF; None:
-    #: about the Earth, ICRF's axes.
     frame: tuple[tuple[float, float, float], ...] | None = None
 
     @property
     def about_moon(self) -> bool:
+        """`True` if the central body is the Moon."""
         return self.body.name == "Moon"
 
     @property
     def start_epoch(self) -> str:
-        """The transfer's start (TDB): the case's, else its flight's, else 2027-01-01."""
+        """The epoch of the start, in TDB.
+
+        It is `epoch`. If `epoch` is `None`, it is the epoch of the flight. If there is no flight,
+        it is 2027-01-01T00:00:00 TDB.
+        """
         return self.epoch or (self.flight.epoch if self.flight else Flight.epoch)
 
     @property
     def coasting(self) -> bool:
-        """The thrust off for part of each revolution: a fraction below one, or a free one."""
+        """`True` if the thrust fraction is less than 1, or if it is a free value."""
         return self.operations.coasting or self.objective.minimise == "propellant"
 
     @property
     def samples(self) -> int:
-        """The points over a revolution: the settings', else 64, or 256 with coasts or eclipses (the
-        shadow's edge resolved within 1e-3 of a revolution) or with the Sun's line held off (its
-        constraint the largest alignment over these points)."""
+        """The number of points on each revolution for the averages (`Settings.samples`)."""
         if self.settings.samples is not None:
             return self.settings.samples
         o = self.operations
@@ -500,9 +718,23 @@ class Case:
 
 @dataclass(frozen=True)
 class History:
-    """The mean elements and the mass along the transfer, at the collocation's points. The node is
-    NaN where the orbit is equatorial (below 1e-4 degrees), the argument of perigee also where it is
-    circular (below 1e-9 of eccentricity)."""
+    """The mean elements and the mass along the transfer.
+
+    Each attribute is an array with one value for each point of the collocation mesh.
+
+    Attributes:
+        t_days: The time from the start [days].
+        a_km: The semi-major axis [km].
+        e: The eccentricity.
+        inclination_deg: The inclination [deg].
+        node_deg: The right ascension of the ascending node [deg]. It is NaN if the inclination is
+            less than 1e-4 degrees.
+        argument_of_perigee_deg: The argument of perigee [deg]. It is NaN if the inclination is less
+            than 1e-4 degrees or the eccentricity is less than 1e-9.
+        perigee_altitude_km: The altitude of the perigee [km].
+        apogee_altitude_km: The altitude of the apogee [km].
+        mass_kg: The mass [kg].
+    """
 
     t_days: np.ndarray
     a_km: np.ndarray
@@ -529,26 +761,46 @@ class History:
 
 @dataclass(frozen=True)
 class Law:
-    """The thrust law: the unit costates of (ln p, f, g, h, k) at the nodes' times, linear between
-    them; the thrust's direction at each point of an orbit is their primer vector."""
+    """The thrust law of a transfer.
+
+    The costates are five numbers, one for each of ln p, f, g, h and k. These are the equinoctial
+    elements of the mean orbit. The costates are linear in time between the nodes. At each point of
+    a revolution, the costates give the direction of the thrust.
+
+    Attributes:
+        t_days: The time of each costate node from the start [days].
+        costates: The costates, with one row for each node and five columns. Each row is a unit
+            vector.
+    """
 
     t_days: np.ndarray
-    costates: np.ndarray  # nodes x 5
+    costates: np.ndarray
 
     NAMES = ("ln p", "f", "g", "h", "k")
 
 
 @dataclass(frozen=True)
 class ThrustProfile:
-    """The thrust over a revolution with coasts or eclipses (74) at the start, the middle and the
-    end of the transfer: the throttle (0 coasting or in the shadow, 1 thrusting, smoothed between:
-    the switch times the light) against the argument of latitude (the true longitude on an
-    equatorial orbit), and the arcs counted."""
+    """The thrust during three revolutions: at the start, in the middle and at the end of the
+    transfer.
+
+    `Transfer.thrust` contains it if the engine has coasts, if it is off in eclipses, or if the case
+    has a Sun exclusion.
+
+    Attributes:
+        t_days: The time of each of the three revolutions from the start [days].
+        angle: The name of the angle in `angle_deg`: `"argument of latitude"`, or `"true longitude"`
+            for an equatorial orbit.
+        angle_deg: The position on the revolution [deg].
+        throttle: The part of the full thrust at each position, with one row for each revolution. 0
+            is a coast, and 1 is the full thrust. The switch between them is smooth.
+        arcs: The number of thrust arcs in each of the three revolutions.
+    """
 
     t_days: tuple[float, float, float]
-    angle: str  # "argument of latitude" or "true longitude"
-    angle_deg: np.ndarray  # points
-    throttle: np.ndarray  # 3 x points
+    angle: str
+    angle_deg: np.ndarray
+    throttle: np.ndarray
     arcs: tuple[int, int, int]
 
     LABELS = ("start", "middle", "end")
@@ -563,7 +815,12 @@ def _arcs(throttle: np.ndarray) -> int:
 def with_fraction(
     model: lunorbit.transfer.AveragedModel, fraction: float
 ) -> lunorbit.transfer.AveragedModel:
-    """The averaged model with another thrust fraction (its forces and pointing kept)."""
+    """Return a copy of an averaged model with a different thrust fraction.
+
+    Arguments:
+        model: The averaged model of lunorbit.
+        fraction: The new thrust fraction, from 0 to 1.
+    """
     return lunorbit.transfer.AveragedModel(
         mu=model.mu,
         thrust=model.thrust,
@@ -637,8 +894,19 @@ def _profile(
 
 @dataclass(frozen=True)
 class Accuracy:
-    """The transcription's error: the law flown by an integrator against the collocation's end
-    (NaN where the law could not be flown)."""
+    """The error of the collocation mesh.
+
+    luneor propagates the thrust law in the averaged dynamics with an integrator. The errors are the
+    differences between the last state of this propagation and the last state of the collocation.
+    They are NaN if the propagation failed.
+
+    Attributes:
+        intervals: The number of intervals of the last mesh.
+        miss_a_m: The error in the semi-major axis [m].
+        miss_e: The error in the eccentricity.
+        miss_inclination_deg: The error in the inclination [deg].
+        refinements: The number of times that luneor refined the mesh.
+    """
 
     intervals: int
     miss_a_m: float
@@ -649,15 +917,30 @@ class Accuracy:
 
 @dataclass(frozen=True)
 class Iteration:
-    """One iteration of LUNOPT's SQP, as lunorbit reports it: the point's objective (`value` in the
-    case's terms: the duration in days, or the final mass in kg), its infeasibility (the largest
-    constraint's violation over its tolerance: 1 or less is met) and stationarity (relative: 1e-6 or
-    less is optimal); the step from it (its length in the unknowns' scales, `alpha` the share the
-    line search took, 0 on the last row), `taken` (how the filter took the step: "f" for the
-    objective, "h" for the violation, "" none), the KKT system's regularisation, whether the Hessian
-    was evaluated anew; the evaluations so far and the seconds since the solve began; `mode`
-    ("restoration": an iteration of the feasibility restoration, "fallback": of the feasibility
-    fallback, "" otherwise). `solve`: which of the design's solves."""
+    """One iteration of the solver.
+
+    Attributes:
+        solve: The index of the run of the solver, as in `Transfer.solves`.
+        iteration: The number of the iteration.
+        value: The objective in the units of the case: the duration [days] or the final mass [kg].
+        objective: The objective of the solver. It is the duration [s], or the final mass divided by
+            the initial mass, with a negative sign.
+        infeasibility: The largest violation of a constraint, divided by its tolerance. If it is 1
+            or less, the point satisfies all the constraints.
+        stationarity: The relative error of the conditions for an optimum. If it is 1e-6 or less,
+            the point is optimal.
+        step: The length of the step from this point, in the scales of the free values.
+        alpha: The part of the step that the solver used. It is 0 in the last iteration.
+        taken: Why the solver accepted the step. `"f"` is a better objective, and `"h"` is a smaller
+            violation of the constraints. It is empty if there is no step.
+        regularisation: The value that the solver added to the Hessian.
+        hessian: `True` if the solver calculated a new Hessian after the step.
+        evaluations: The number of evaluations of the constraints from the start of the run.
+        seconds: The time from the start of the run [s].
+        mode: `"restoration"` if the solver only decreases the violation of the constraints.
+            `"fallback"` if the run did not converge and the solver looks for a point that reaches
+            the target. It is empty in a usual iteration.
+    """
 
     COLUMNS = (
         "solve",
@@ -696,7 +979,7 @@ class Iteration:
     mode: str = ""
 
     def line(self) -> str:
-        """The iteration's line of the log, under HEADING (lunorbit's own format)."""
+        """Return the iteration as one line of the log, for the columns of `HEADING`."""
         mode = f"  {self.mode}" if self.mode else ""
         taken = self.taken or " "
         return (
@@ -709,7 +992,7 @@ class Iteration:
     __str__ = line
 
     def row(self) -> list:
-        """The iteration's row of iterations.csv (the Hessian's flag as 1 or 0)."""
+        """Return the iteration as one row of `iterations.csv`, in the order of `COLUMNS`."""
         return [
             int(v) if isinstance(v, bool) else v for v in (getattr(self, n) for n in self.COLUMNS)
         ]
@@ -717,11 +1000,26 @@ class Iteration:
 
 @dataclass(frozen=True)
 class Solve:
-    """One solve of the design's: what it was (`label`), its mesh, the quantity its objective is
-    (`value` of its iterations), its iterations, whether it converged and met the target, and why
-    the solver stopped (`stop`, LUNOPT's: "converged"; "feasible", not converged but at the best
-    point met that meets the target; "time", the time limit; "iterations", "stalled",
-    "infeasible"; "" while it runs)."""
+    """One run of the solver. A design can have more than one run, for example to refine the mesh.
+
+    Attributes:
+        label: What the run solves, for example `"45 intervals"`.
+        intervals: The number of intervals of the mesh.
+        quantity: The name and the unit of `Iteration.value`: `"duration, days"` or `"final mass,
+            kg"`.
+        iterations: The iterations.
+        converged: `True` if the solver found an optimum.
+        met: `True` if the result reaches the target.
+        stop: Why the solver stopped.
+            - `"converged"`: The solver found an optimum.
+            - `"feasible"`: The run did not converge. The result is the best point that reaches the
+              target.
+            - `"time"`: The run reached the time limit.
+            - `"iterations"`: The run reached the maximum number of iterations.
+            - `"stalled"`: The solver found no better point.
+            - `"infeasible"`: The solver found no point that satisfies the constraints.
+            - Empty text: The run is not complete.
+    """
 
     label: str
     intervals: int
@@ -734,15 +1032,41 @@ class Solve:
 
 @dataclass(frozen=True)
 class Diagnosis:
-    """What holds the last solve back, at its last point (lunorbit's diagnosis): the families of
-    constraints and unknowns; the constraints violated (the worst first) and priced (the highest
-    first: the prohibitive ones; a price is the objective's change were the constraint's target
-    moved by its tolerance); the unknowns held at a bound, and those whose stationarity fails most;
-    the constraints' Jacobian's rank, the constraints it finds dependent, the unknowns nothing
-    depends on. `text`: lunorbit's account of it, for a log."""
+    """What prevents convergence of the last run of the solver, at its last point.
+
+    Each family contains the constraints or the free values of one type. For example, the
+    constraints of the dynamics on all the intervals are one family.
+
+    Attributes:
+        text: The full diagnosis as text, for a log.
+        least_squares: `True` if the multipliers are least-squares estimates. lunorbit uses them if
+            the solver stopped before it converged.
+        constraints: The number of constraints.
+        rank: The rank of the Jacobian of the constraints. If it is less than `constraints`, some
+            constraints depend on others.
+        constraint_families: For each family of constraints: `family`, `count`, the largest
+            `violation` and its constraint `worst`, the highest `price` and its constraint
+            `priciest`.
+        unknown_families: For each family of free values: `family`, `count`, the number of values
+            `at_bounds`, the largest `residual` and its free value `unsettled`.
+        violated: The constraints that the point violates, with the largest violation first. Each
+            has `name`, `violation`, `multiplier` and `price`.
+        priced: The constraints with the highest prices, with the highest price first. The keys are
+            those of `violated`.
+        at_bounds: The free values that are at a limit. Each has `name`, `value`, `residual` and
+            `bound`.
+        unsettled: The free values with the largest errors in the conditions for an optimum. The
+            keys are those of `at_bounds`.
+        dependent: The names of the constraints that depend on other constraints.
+        unused: The names of the free values that have no effect.
+
+    Notes:
+        The price of a constraint is the change of the objective if its target moves by its
+        tolerance. The constraints with the highest prices are the most difficult to satisfy.
+    """
 
     text: str
-    least_squares: bool  # the multipliers the least-squares ones (a solve that stopped)
+    least_squares: bool
     constraints: int
     rank: int
     constraint_families: tuple[dict, ...]
@@ -756,6 +1080,8 @@ class Diagnosis:
 
     @staticmethod
     def of(d: lunorbit.problem.SqpDiagnosis) -> Diagnosis:
+        """Return the diagnosis from the object of lunorbit."""
+
         def constraint(c: lunorbit.problem.SqpConstraintReport) -> dict:
             return {
                 "name": c.name,
@@ -803,10 +1129,17 @@ class Diagnosis:
 
 
 class Log:
-    """The solves of a design as they run: each iteration handed to `listener` as it ends (the
-    command line's log), the solves kept for the transfer; each attitude point's
-    solve handed to `attitudes` as it ends, with the number of points (the profile's, or each point
-    alone before the joint solve)."""
+    """The runs of the solver during a design. `solve` makes this object and uses it.
+
+    Arguments:
+        listener: A function that the log calls after each iteration. Its arguments are the `Solve`
+            and the `Iteration`.
+        attitudes: A function that the log calls each time that the attitude at one point is
+            complete. Its arguments are the `PointSolve` and the number of points.
+
+    Attributes:
+        solves: The complete runs of the solver.
+    """
 
     def __init__(
         self,
@@ -823,7 +1156,16 @@ class Log:
         self._rows: list[Iteration] = []
 
     def begin(self, label: str, intervals: int, case: Case) -> Callable[[object], None]:
-        """A solve begins: the callable to hand lunorbit as its `progress`."""
+        """Start the record of a run of the solver.
+
+        Arguments:
+            label: What the run solves.
+            intervals: The number of intervals of the mesh.
+            case: The case. Its objective sets the unit of `Iteration.value`.
+
+        Returns:
+            The function to give to lunorbit as its argument `progress`.
+        """
         self._label = label
         self._intervals = intervals
         self._rows = []
@@ -855,24 +1197,66 @@ class Log:
             self.listener(self.current(), row)
 
     def current(self) -> Solve:
-        """The solve running (its iterations so far)."""
+        """Return the run that is not complete, with its iterations until now."""
         return Solve(self._label, self._intervals, self._quantity, tuple(self._rows), False, False)
 
     def end(self, converged: bool, met: bool, stop: str = "") -> None:
+        """Complete the record of the run, and add it to `solves`.
+
+        Arguments:
+            converged: `True` if the solver found an optimum.
+            met: `True` if the result reaches the target.
+            stop: Why the solver stopped.
+        """
         self.solves.append(replace(self.current(), converged=converged, met=met, stop=stop))
 
 
 @dataclass(frozen=True)
 class Transfer:
-    """A designed transfer: the numbers, the history, the law, the solver's report, and notes on
-    choices the tool made for the case."""
+    """A designed transfer.
+
+    Before you use the numbers, make sure that `converged` and `met` are `True`. If not, the
+    transfer is not an optimum.
+
+    Attributes:
+        case: The case. It contains the choices of the design, for example the ascending node that
+            the design found.
+        duration_days: The duration [days].
+        delta_v_m_s: The Δv [m/s].
+        propellant_kg: The propellant [kg].
+        revolutions: The number of revolutions.
+        edelbaum_delta_v_m_s: The Δv of Edelbaum's transfer between two circles [m/s]. It is `None`
+            if the start or the target is not a circle, or if an element of the target has no value.
+        converged: `True` if the solver found an optimum.
+        met: `True` if the transfer reaches the target.
+        iterations: The number of iterations in the last run of the solver.
+        history: The mean elements and the mass along the transfer.
+        law: The thrust law.
+        accuracy: The error of the collocation mesh.
+        notes: The choices that luneor made for the case, and warnings.
+        thrust: The thrust during three revolutions. It is `None` if the case has no coasts, no
+            eclipses and no Sun exclusion.
+        fractions: The free thrust fractions that the design found: one value, or one for each
+            costate node. It is empty if the fraction was not free.
+        start_node_free: `True` if the ascending node of the start was free. `case.start` contains
+            the node that the design found.
+        perigee_chosen: `True` if the argument of perigee of the target was free and the design used
+            0 degrees. This occurs with a circular start and an eccentric target.
+        solves: All the runs of the solver, with their iterations.
+        diagnosis: What prevents convergence of the last run of the solver.
+        stop: Why the solver stopped in the last run, as in `Solve.stop`.
+        path_excursions: The largest violation of each path constraint between the points of the
+            mesh, as pairs of the key and the violation. The unit is km or deg, and the eccentricity
+            has no unit. 0 is no violation.
+        attitude: The attitude along the transfer, if the case asks for it.
+    """
 
     case: Case
     duration_days: float
     delta_v_m_s: float
     propellant_kg: float
     revolutions: float
-    edelbaum_delta_v_m_s: float | None  # between circles only
+    edelbaum_delta_v_m_s: float | None
     converged: bool
     met: bool
     iterations: int
@@ -880,22 +1264,22 @@ class Transfer:
     law: Law
     accuracy: Accuracy
     notes: tuple[str, ...] = ()
-    thrust: ThrustProfile | None = None  # with coasts only
-    fractions: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the free fractions found
-    start_node_free: bool = False  # the start's node chosen by the design (the case's was free)
-    #: The target's argument of perigee taken as 0° by the design (the case's free, from a circle).
+    thrust: ThrustProfile | None = None
+    fractions: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    start_node_free: bool = False
     perigee_chosen: bool = False
-    solves: tuple[Solve, ...] = ()  # the solver's log, every solve of the design's in turn
-    diagnosis: Diagnosis | None = None  # what holds the last solve back, at its last point
-    stop: str = ""  # why the last solve's solver stopped (`Solve.stop`)
-    #: The path constraints' worst excursions between the points (case key, km; e; deg), 0: none.
+    solves: tuple[Solve, ...] = ()
+    diagnosis: Diagnosis | None = None
+    stop: str = ""
     path_excursions: tuple[tuple[str, float], ...] = ()
-    #: The attitude along the transfer, where the case asks for it.
     attitude: attitude_.Profile | None = None
 
     def fraction_at(self, t_days: float) -> float:
-        """The thrust fraction at a time: the free one found (linear between the law's nodes), else
-        the operations'."""
+        """Return the thrust fraction at a time.
+
+        Arguments:
+            t_days: The time from the start [days].
+        """
         f = self.fractions
         if len(f) == 0:
             return self.case.operations.thrust_fraction
@@ -905,53 +1289,65 @@ class Transfer:
 
     @property
     def final_mass_kg(self) -> float:
+        """The mass at the end of the transfer [kg]."""
         return self.case.spacecraft.mass_kg - self.propellant_kg
 
     def summary(self) -> str:
-        status = "converged" if self.converged else "NOT converged (the numbers are not an optimum)"
-        if self.met and self.stop == "time":
-            status = (
-                "stopped by the time limit at the best point met that meets the target (not an "
-                "optimum)"
-            )
-        elif self.met and self.stop == "feasible":
-            status = "NOT converged: the best point met that meets the target (not an optimum)"
+        """Return the results as text, with one sentence on each line."""
+        h, o, n = self.history, self.case.operations, f"{self.iterations} iterations"
+        mesh = f"{n} on {self.accuracy.intervals} intervals"
+        best = "The result is the best point that reaches the target. It is not an optimum."
         if not self.met:
-            status = "the target NOT reached"
-        h = self.history
-        edelbaum = (
-            f"; Edelbaum's Δv {self.edelbaum_delta_v_m_s:.3f} m/s"
-            if self.edelbaum_delta_v_m_s is not None
-            else ""
-        )
-        coasting = ""
-        o = self.case.operations
-        if self.thrust is not None and self.case.coasting:
-            where = "at the antinodes" if o.coasts == "nodes" else "where least effective"
-            arcs = "/".join(str(a) for a in sorted(set(self.thrust.arcs)))
-            share = "the time in the light" if o.shadowed else "each revolution"
-            coasting = (
-                f"thrust {self.fraction_text()} of {share} ({arcs} arcs, the coasts {where}); "
-            )
-        if o.shadowed:
-            coasting += "the engine off in eclipses; "
-        if o.excluding:
-            coasting += f"the thrust's line held {o.sun_exclusion_deg:g} deg off the Sun's; "
-        if self.case.objective.minimise == "propellant":
-            coasting = f"the least propellant for {self.duration_days:.3f} days: " + coasting
-        return (
+            status = [f"The transfer does NOT reach the target, after {mesh}."]
+        elif self.stop == "time":
+            status = [f"The time limit stopped the solver after {mesh}.", best]
+        elif self.stop == "feasible":
+            status = [f"The solver did NOT converge in {mesh}.", best]
+        elif not self.converged:
+            status = [f"The solver did NOT converge in {mesh}.", "The result is not an optimum."]
+        else:
+            status = [f"The solver converged in {mesh}."]
+        lines = [
             f"{self.case.name}: {self.duration_days:.3f} days, Δv {self.delta_v_m_s:.3f} m/s, "
-            f"propellant {self.propellant_kg:.3f} kg, {self.revolutions:.1f} revolutions; "
-            f"{coasting}"
-            f"a {h.a_km[0]:.1f} -> {h.a_km[-1]:.1f} km, e {h.e[0]:.4f} -> {h.e[-1]:.4f}, "
-            f"i {h.inclination_deg[0]:.3f} -> {h.inclination_deg[-1]:.3f} deg{edelbaum}; "
-            f"{status} in {self.iterations} iterations on {self.accuracy.intervals} intervals"
-            f"{self.path_text()}"
-            f"{'; ' + self.attitude.text() if self.attitude is not None else ''}"
-        )
+            f"propellant {self.propellant_kg:.3f} kg, {self.revolutions:.1f} revolutions.",
+            f"Start orbit: a {h.a_km[0]:.1f} km, e {h.e[0]:.4f}, i {h.inclination_deg[0]:.3f} deg.",
+            f"End orbit: a {h.a_km[-1]:.1f} km, e {h.e[-1]:.4f}, "
+            f"i {h.inclination_deg[-1]:.3f} deg.",
+        ]
+        if self.edelbaum_delta_v_m_s is not None:
+            lines.append(f"The Δv of Edelbaum's transfer is {self.edelbaum_delta_v_m_s:.3f} m/s.")
+        if self.case.objective.minimise == "propellant":
+            lines.append(
+                f"The transfer uses the least propellant for {self.duration_days:.3f} days."
+            )
+        if self.thrust is not None and self.case.coasting:
+            where = (
+                "halfway between the nodes"
+                if o.coasts == "nodes"
+                else "where the thrust has the smallest effect"
+            )
+            arcs = " or ".join(str(a) for a in sorted(set(self.thrust.arcs)))
+            share = "the time in the light" if o.shadowed else "each revolution"
+            lines += [
+                f"The engine is on for {self.fraction_text()} of {share}, in {arcs} "
+                f"thrust arc{'' if arcs == '1' else 's'}.",
+                f"The coasts are {where}.",
+            ]
+        if o.shadowed:
+            lines.append("The engine is off in eclipses.")
+        if o.excluding:
+            lines.append(f"The thrust is at least {o.sun_exclusion_deg:g} deg from the Sun line.")
+        lines += status
+        if self.path_excursions:
+            lines.append(self.path_text())
+        if self.attitude is not None:
+            lines.append(self.attitude.text())
+        return "\n".join(lines)
 
     def path_text(self) -> str:
-        """The path constraints in words: held at every point, and how far beyond between them."""
+        """Return the sentences of the summary about the path constraints. The text is empty if
+        there are none.
+        """
         if not self.path_excursions:
             return ""
         units = {"eccentricity": "", "inclination": " deg", "sun_exclusion": " deg"}
@@ -961,24 +1357,26 @@ class Transfer:
             if v > 0.0
         ]
         names = ", ".join(key.replace("_", " ") for key, _ in self.path_excursions)
-        between = "; between them beyond by " + ", ".join(beyond) if beyond else ""
-        return f"; the path constraints ({names}) held at every point{between}"
+        text = f"The transfer satisfies the path constraints at all points ({names})."
+        if beyond:
+            text += f" The largest violation between the points: {', '.join(beyond)}."
+        return text
 
     def fraction_text(self) -> str:
-        """The thrust fraction as text: the operations', the free one found, or its range."""
+        """Return the thrust fraction as text: one value, or the values at the start and at the
+        end.
+        """
         f = self.fractions
         if len(f) == 0:
             return f"{100 * self.case.operations.thrust_fraction:g} %"
         if len(f) == 1:
             return f"{100 * f[0]:.2f} %"
-        return (
-            f"{100 * f[0]:.1f} % falling to {100 * f[-1]:.1f} %"
-            if f[-1] < f[0]
-            else (f"{100 * f[0]:.1f} % rising to {100 * f[-1]:.1f} %")
-        )
+        return f"{100 * f[0]:.1f} % (at the start) to {100 * f[-1]:.1f} % (at the end)"
 
     def to_dict(self) -> dict:
-        """The transfer as plain data (the transfer file's content, without the history)."""
+        """Return the transfer as a dictionary, as in `transfer.json`. It does not contain the
+        history.
+        """
         h = self.history
         return {
             "name": self.case.name,
@@ -1055,12 +1453,33 @@ class Transfer:
         flown: Flown | None = None,
         resolved: Resolved | None = None,
     ) -> Path:
-        """Writes the results directory: transfer.json (the numbers and the law), history.csv and
-        law.csv (the data behind the plots) and report.html; with the law flown
-        (`luneor.flown`), its numbers in transfer.json, flight.csv and its section of the
-        report; with the design solved again in the full dynamics (`luneor.resolved`), its
-        numbers in transfer.json (`resolved`), its solver's log in resolved_iterations.csv and its
-        section of the report. Returns the directory."""
+        """Write the results to a directory.
+
+        The function writes these files:
+
+        - `report.html`: The report, with charts. You can read it without a network connection.
+        - `transfer.json`: The numbers, the thrust law, and the versions of luneor and lunorbit.
+        - `history.csv`: The mean elements and the mass.
+        - `law.csv`: The costates at the nodes.
+        - `iterations.csv`: The iterations of the solver.
+        - `thrust.csv`: The thrust during three revolutions, if `thrust` is not `None`.
+        - `attitude.json` and `attitude.csv`: The attitude, if `attitude` is not `None`. With the
+          option `"profile"`, there is also `attitude_iterations.csv`.
+        - `flight.csv`: The mean elements of the flight, if you give `flown`.
+        - `resolved_iterations.csv`: The iterations of the multiple shooting, if you give
+          `resolved`.
+
+        Arguments:
+            directory: The directory. The function makes it if it does not exist.
+            case_file: The case file. `transfer.json` then records its path and its checksum.
+            flown: The flight from `luneor.flown.fly`. Its results are added to the report and to
+                `transfer.json`.
+            resolved: The result of `luneor.resolved.resolve`. Its results are added to the report
+                and to `transfer.json`.
+
+        Returns:
+            The path of the directory.
+        """
         from luneor import reports  # plotly only where a report is written
 
         out = Results(directory)
@@ -1140,6 +1559,11 @@ RENAMED = {
 RENAMED_IN = ("start", "target", "spacecraft", "operations", "flight")
 
 
+def _not_above_the_radius(a_km: float, body: Body) -> str:
+    """The error of a semi-major axis that is not above the body's radius."""
+    return f"{a_km:.10g} km must be more than the radius of the body, {body.radius_km:g} km"
+
+
 def _size(section: config.Values, body: Body) -> tuple[float, float]:
     """An orbit's semi-major axis [km] and eccentricity: altitude (a circle), semi_major_axis with
     eccentricity, or perigee_altitude with apogee_altitude (the table's `one_of`)."""
@@ -1149,11 +1573,15 @@ def _size(section: config.Values, body: Body) -> tuple[float, float]:
     if way == "semi_major_axis":
         a = section["semi_major_axis"]
         if a <= body.radius_km:  # the table's limit is the one of every body, 0
-            raise cases.fail(section, way, f"above the body's radius, {body.radius_km:g} km")
+            raise cases.fail(section, way, _not_above_the_radius(a, body))
         return a, section["eccentricity"]
     perigee, apogee = section["perigee_altitude"], section["apogee_altitude"]
     if apogee < perigee:
-        raise cases.fail(section, "apogee_altitude", f"at least the perigee's {perigee:g} km")
+        raise cases.fail(
+            section,
+            "apogee_altitude",
+            f"{apogee:.10g} km must be at least the perigee altitude, {perigee:.10g} km",
+        )
     return _from_altitudes(perigee, apogee, body)
 
 
@@ -1170,7 +1598,7 @@ def _target_size(
     offset = body.radius_km if way == "altitude" else 0.0
     a, a_range = _element(section[way], offset)
     if a is not None and a <= body.radius_km:
-        raise cases.fail(section, way, f"above the body's radius, {body.radius_km:g} km")
+        raise cases.fail(section, way, _not_above_the_radius(a, body))
     e, e_range = 0.0, None
     if section.has("eccentricity"):
         e, e_range = _element(section["eccentricity"])
@@ -1178,22 +1606,35 @@ def _target_size(
             raise cases.fail(
                 section,
                 "eccentricity",
-                "with altitude (a circle), free or a range only; a given eccentricity goes with "
-                "semi_major_axis",
+                f"{e:g} is a value. With 'altitude', the eccentricity must be 'free' or a range. "
+                "To give a value, use 'semi_major_axis' in place of 'altitude'",
             )
     return a, e, a_range, e_range
 
 
 def case_of(document: cases.Document) -> Case:
-    """The design case of a parsed case file (`kind: design`): read by its table
-    (`tables.DESIGN_CASE`), then the checks across its keys."""
+    """Return the case from a parsed case file of the kind `design`.
+
+    Arguments:
+        document: The parsed case file.
+
+    Raises:
+        luneor.cases.CaseError: The file has an error. The message gives the place of each error.
+    """
     cases.refuse_renamed(document, RENAMED, RENAMED_IN)
     return case_from(cases.read(document, tables.DESIGN_CASE), document)
 
 
 def case_from(top: config.Values, document: cases.Document) -> Case:
-    """The design case of what its table read (a design case file, or a sweep's design in place):
-    the checks across its keys, the model file relative to `document`."""
+    """Return the case from the values that the table of a design case read.
+
+    Arguments:
+        top: The values.
+        document: The case file. The path of the model file is relative to it.
+
+    Raises:
+        luneor.cases.CaseError: Two values do not agree, or a value is not possible.
+    """
     name = top["name"] or document.path.stem
     s = top["start"]
     epoch = s["epoch"]
@@ -1244,13 +1685,19 @@ def case_from(top: config.Values, document: cases.Document) -> Case:
         )
     if body is not EARTH:
         for key, why in (
-            ("moon", "no Moon's pull about the Moon: the Earth's is `earth`"),
-            ("drag", "no atmosphere about the Moon"),
+            (
+                "moon",
+                "the Moon is the central body of this case. Remove this key. For the gravity of "
+                "the Earth, set 'earth: true'",
+            ),
+            ("drag", "the Moon has no atmosphere. Remove this section"),
         ):
             if f[key]:
                 raise cases.fail(f, key, why)
     elif f["earth"]:
-        raise cases.fail(f, "earth", "the Earth's pull about the Moon alone (body: moon)")
+        raise cases.fail(
+            f, "earth", "this force is possible only for a transfer about the Moon ('body: moon')"
+        )
     forces = Forces(
         j2=f["j2"], j3=f["j3"], drag=drag, sun=f["sun"], moon=f["moon"], earth=f["earth"]
     )
@@ -1258,7 +1705,11 @@ def case_from(top: config.Values, document: cases.Document) -> Case:
     lowest, highest = o["thrust_fraction_min"], o["thrust_fraction_max"]
     if not 0.0 < lowest <= highest < 1.0:
         raise cases.fail(
-            o, "thrust_fraction_max", "the bounds within (0 %, 100 %), the lower not above"
+            o,
+            "thrust_fraction_max",
+            f"thrust_fraction_min is {100 * lowest:g} % and thrust_fraction_max is "
+            f"{100 * highest:g} %. Both must be more than 0 % and less than 100 %, and the minimum "
+            "must not be more than the maximum",
         )
     operations = Operations(
         thrust_fraction=o["thrust_fraction"],
@@ -1270,14 +1721,18 @@ def case_from(top: config.Values, document: cases.Document) -> Case:
     )
     j = top["objective"]
     if (j["duration"] is not None) != (j["minimise"] == "propellant"):
-        raise cases.fail(j, "duration", "given with 'minimise: propellant', and only with it")
+        raise cases.fail(
+            j, "duration", "give a duration with 'minimise: propellant', and only with it"
+        )
     objective = Objective(
         minimise=j["minimise"], duration_days=j["duration"], fraction=j["fraction"]
     )
     path_ = _path(top["path"])
     g = top["settings"]
     if 0 < g["samples"] < 8:
-        raise cases.fail(g, "samples", f"at least 8, not {g['samples']}")
+        raise cases.fail(
+            g, "samples", f"{g['samples']} must be at least 8. With 0, luneor selects the number"
+        )
     mesh = g["mesh_tolerances"]
     settings = Settings(
         nodes=g["nodes"],
@@ -1301,10 +1756,15 @@ def case_from(top: config.Values, document: cases.Document) -> Case:
         raise cases.fail(
             top["flight"],
             "epoch",
-            f"the transfer starts at {epoch} (start.epoch): fly it from there",
+            f"{flight.epoch} is not the epoch of the start, {epoch} (start.epoch). Give the same "
+            "epoch, or remove this key",
         )
     if settings.intervals is not None and settings.intervals % (settings.nodes - 1):
-        raise cases.fail(g, "intervals", f"a multiple of nodes - 1 = {settings.nodes - 1}")
+        raise cases.fail(
+            g,
+            "intervals",
+            f"{settings.intervals} must be a multiple of nodes - 1 = {settings.nodes - 1}",
+        )
     return Case(
         start,
         target,
@@ -1362,19 +1822,22 @@ def _gpu_refused(
     thrust alone there."""
     if not lunorbit.cuda:
         return (
-            "gpu: this lunorbit is built without CUDA (install its wheel with CUDA, "
-            "lunorbit-<version>+cuda13: the README, 'On another machine')"
+            "'gpu' is not possible, because the installed lunorbit is built without CUDA. Install "
+            "lunorbit from PyPI, or use 'cpu'"
         )
     if not machine.gpus():
-        return "gpu: no CUDA device here (an NVIDIA driver for CUDA 13 and a device)"
+        return (
+            "'gpu' is not possible, because lunorbit found no GPU. You must have an NVIDIA GPU and "
+            "a driver for CUDA 13 (580 or later). If you do not have them, use 'cpu'"
+        )
     continuous = not (
         operations.coasting or operations.shadowed or objective.minimise == "propellant"
     )
     if attitude is not None and attitude.option == "joint" and not continuous:
         return (
-            "gpu: the attitude designed with the transfer (attitude.option: joint) takes "
-            "continuous thrust alone on the device (thrust_fraction 100 %, eclipses: thrust, "
-            "minimise: time): use cpu, or the profile"
+            "'gpu' is not possible with 'attitude.option: joint' if the engine has coasts. Use "
+            "'cpu', or 'attitude.option: profile'. For continuous thrust, set 'thrust_fraction: "
+            "100 %', 'eclipses: thrust' and 'minimise: time'"
         )
     return None
 
@@ -1382,16 +1845,27 @@ def _gpu_refused(
 def flight_of(
     f: config.Values, document: cases.Document, default_epoch: str | None = None
 ) -> Flight:
-    """The flight section (`tables.FLIGHT`; an operations case's `truth`, `tables.TRUTH`): the
-    model (j2, or a model file relative to the case file), the epoch (TDB; the start's, else
-    Flight's) and the true longitude where the thrust starts; a design's flight may say how the
-    design is solved again in its model (`resolve`)."""
+    """Return the flight from the section `flight` of a case file.
+
+    Arguments:
+        f: The values of the section.
+        document: The case file. The path of the model file is relative to it.
+        default_epoch: The epoch of the start, if the section has no epoch.
+
+    Raises:
+        luneor.cases.CaseError: The model file does not exist.
+    """
     model = f["model"]
     if model != BUILT_IN_MODEL:
         path = Path(model)
         path = path if path.is_absolute() else (document.path.parent / path).resolve()
         if not path.is_file():
-            raise cases.fail(f, "model", f"no model file {path} (or '{BUILT_IN_MODEL}', built in)")
+            raise cases.fail(
+                f,
+                "model",
+                f"the file {path} does not exist. Give a model file, or '{BUILT_IN_MODEL}' for the "
+                "built-in model",
+            )
         model = str(path)
     epoch = f["epoch"] or default_epoch or Flight.epoch
     resolve = None
@@ -1424,15 +1898,15 @@ def _about_the_moon(
         raise cases.fail(
             top,
             "body",
-            "about the Moon the flight's model is a universe with dynamics about the Moon "
-            "(flight.model): the Moon's constants and axes are its",
+            "for a transfer about the Moon, 'flight.model' must be a universe document with "
+            "dynamics about the Moon. luneor reads the constants and the axes of the Moon from it",
         )
     if flight.axes is not None:
         raise cases.fail(
             top["flight"],
             "axes",
-            "about the Moon the transfer's frame is the Moon's equator at the start, the design's "
-            "and the flight's alike",
+            "remove this key. For a transfer about the Moon, luneor always uses the axes of the "
+            "equator of the Moon at the start",
         )
     from luneor import bodies
 
@@ -1443,8 +1917,8 @@ def _about_the_moon(
         raise cases.fail(
             top["flight"],
             "dynamics" if flight.dynamics else "model",
-            f"{Path(flight.model).name}: no dynamics about the Moon"
-            + (f" named {flight.dynamics}" if flight.dynamics else ""),
+            f"{Path(flight.model).name} has no dynamics about the Moon"
+            + (f" with the name '{flight.dynamics}'" if flight.dynamics else ""),
         )
     try:
         moon = bodies.moon_of(universe, name)
@@ -1465,7 +1939,18 @@ def _is_universe(path: str | Path) -> bool:
 
 
 def read_case(path: str | Path) -> Case:
-    """Reads a design case file."""
+    """Read a design case file.
+
+    Arguments:
+        path: The path of the file.
+
+    Raises:
+        luneor.cases.CaseError: The file has an error. The message gives the line and the column of
+            each error.
+
+    Example:
+        case = design.read_case("cases/gto-geo.yaml")
+    """
     return case_of(cases.load(path))
 
 
@@ -1473,8 +1958,7 @@ def read_case(path: str | Path) -> Case:
 
 
 def averaged_drag(case: Case) -> lunorbit.transfer.AveragedDrag | None:
-    """The case's drag as lunorbit's averaged model takes it (km, kg/km^3), rotating with the
-    body."""
+    """Return the drag of the case for the averaged model of lunorbit, or `None`."""
     d = case.forces.drag
     if d is None:
         return None
@@ -1489,12 +1973,12 @@ def averaged_drag(case: Case) -> lunorbit.transfer.AveragedDrag | None:
 
 
 def averaged_bodies(case: Case) -> lunorbit.transfer.AveragedBodies | None:
-    """The case's Sun and Moon as lunorbit's averaged model takes them (about the Moon the Sun and
-    the Earth, in the Moon's equator at the start, `Case.frame`): at the transfer's epoch, in ICRF's
-    axes (the transfer's frame, the equator at the start, is 0.15 deg from them in 2027: within the
-    series' accuracy); with the engine off in eclipses, the Sun's place even without their pull;
-    with the attitude, the epoch for the Sun's direction (neither pulls unless the forces say so:
-    the rates the same)."""
+    """Return the Sun and the Moon of the case for the averaged model of lunorbit, or `None`.
+
+    About the Moon, they are the Sun and the Earth, in the axes `Case.frame`. The result also
+    contains a body without its gravity, if the case needs only its position. For example, eclipses
+    need the position of the Sun.
+    """
     f = case.forces
     o = case.operations
     epoch = lunorbit.Epoch(case.start_epoch)
@@ -1510,10 +1994,14 @@ def averaged_bodies(case: Case) -> lunorbit.transfer.AveragedBodies | None:
 
 
 def setup_of(case: Case) -> lunorbit.transfer.TransferSetup:
-    """The case as lunorbit's transfer setup: the averaged model, the start's averaged state, the
-    target. A free start node (the target's given): the start given by its elements, its node free,
-    x0 at node 0 the first guess's start, which lunorbit turns onto the target's plane; the solve
-    finds the node."""
+    """Return the case as the `TransferSetup` of lunorbit.
+
+    If the ascending node of the start is free, the setup gives the start orbit as a target with a
+    free node. Then the solver finds the node.
+
+    Raises:
+        DesignError: The ascending nodes of the start and of the target are both free.
+    """
     body, sc = case.body, case.spacecraft
     model = lunorbit.transfer.AveragedModel(
         mu=body.mu_km3_s2,
@@ -1535,8 +2023,8 @@ def setup_of(case: Case) -> lunorbit.transfer.TransferSetup:
     if o.node_deg is None:
         if case.target.node_deg is None:
             raise DesignError(
-                f"{case.name}: the start's node and the target's are free: "
-                "every start node is as good"
+                f"{case.name}: the ascending nodes of the start and of the target are both free. "
+                "Give one of them."
             )
         start = lunorbit.transfer.TransferTarget(
             a=o.a_km,
@@ -1611,15 +2099,16 @@ def setup_of(case: Case) -> lunorbit.transfer.TransferSetup:
 
 
 def gauge(case: Case) -> float:
-    """The costate of ln p of lunorbit's first guess: -1 where the target's semi-major axis (as
-    aimed) is below the start's, a spiral down, else +1."""
+    """Return the sign of the first costate in the first guess: -1 to go down, and 1 to go up."""
     return -1.0 if case.target.aimed(case.start)[0] < case.start.a_km else 1.0
 
 
 def path_constraints(case: Case) -> list[lunorbit.transfer.PathConstraint]:
-    """The case's path constraints as lunorbit's, in `PathConstraints.bounded`'s order: the
-    altitudes as radii (the body's equatorial radius added), the inclination in radians; then the
-    Sun's line held off (`operations.sun_exclusion`)."""
+    """Return the limits of the case as the path constraints of lunorbit.
+
+    The altitudes become radii, and the inclination is in radians. The Sun exclusion is the last
+    constraint.
+    """
     out: list[lunorbit.transfer.PathConstraint] = []
     functions = {key: function for key, _, function in PathConstraints.KEYS}
     for key, r in case.path.bounded():
@@ -1668,9 +2157,9 @@ def _sun_places(
     setup.path = path
     nodes = case.settings.nodes
     return (
-        f"The Sun exclusion held at {len(places)} places: the law's {nodes} nodes and "
-        f"{len(places) - nodes} added in {t.place_rounds} rounds where the thrust's line crossed "
-        "into it between them."
+        f"The Sun exclusion applies at {len(places)} places: the {nodes} costate nodes and "
+        f"{len(places) - nodes} places between them. luneor added the places between the nodes "
+        f"where the thrust violated the limit (rounds: {t.place_rounds})."
     )
 
 
@@ -1703,9 +2192,12 @@ def _path_held(case: Case, excursions: tuple[tuple[str, float], ...]) -> bool:
 
 
 def target_drift(case: Case) -> tuple[float, float]:
-    """The target's node and argument of perigee rates [rad/s]: the node's own J2 rate where it
-    drifts, the forces have J2 and the node is given; the perigee's zero (the arrival's, see
-    `Target`)."""
+    """Return the rates of the ascending node and of the argument of perigee of the target [rad/s].
+
+    The rate of the node is 0 if the node is free, if the drift is `"none"`, or if the forces do not
+    include J2. The rate of the argument of perigee is always 0, because its value applies at the
+    arrival.
+    """
     t = case.target
     if t.drift == "none" or not case.forces.j2:
         return 0.0, 0.0
@@ -1730,8 +2222,11 @@ def _edelbaum_m_s(case: Case) -> float:
 
 
 def expected_delta_v_m_s(case: Case) -> float:
-    """The Δv the first guess expects: Edelbaum's between circles of the two semi-major axes, with
-    the eccentricity's change at about 0.65 v Δe."""
+    """Return an estimate of the Δv before the design [m/s].
+
+    The estimate contains Edelbaum's Δv between two circles with the semi-major axes of the start
+    and the target. It also contains the Δv to change the eccentricity, approximately 0.65 v Δe.
+    """
     a, e, _ = case.target.aimed(case.start)
     mean_speed = math.sqrt(case.body.mu_km3_s2 / (0.5 * (case.start.a_km + a)))
     eccentricity = 0.65 * mean_speed * abs(e - case.start.e) * 1e3
@@ -1739,8 +2234,11 @@ def expected_delta_v_m_s(case: Case) -> float:
 
 
 def light_share(case: Case) -> float:
-    """The start's share of each revolution in the light where the engine is off in eclipses (the
-    thrust on throughout, floored at a quarter); 1 otherwise."""
+    """Return the part of a revolution on the start orbit that is in sunlight.
+
+    The result is 1 if the engine is also on in eclipses. The result is never less than 0.25,
+    because luneor uses it to estimate the duration.
+    """
     if not case.operations.shadowed:
         return 1.0
     setup = setup_of(case)
@@ -1750,9 +2248,11 @@ def light_share(case: Case) -> float:
 
 
 def expected_duration_days(case: Case) -> float:
-    """The duration the first guess expects: the rocket equation's time thrusting for the expected
-    Δv, over the thrust fraction and, with the engine off in eclipses, the start's share in the
-    light; the objective's duration where it gives one."""
+    """Return an estimate of the duration before the design [days].
+
+    The estimate uses the rocket equation with `expected_delta_v_m_s`, the thrust fraction and
+    `light_share`. If the objective has a duration, the function returns that duration.
+    """
     sc = case.spacecraft
     c = sc.exhaust_km_s
     dv = expected_delta_v_m_s(case) * 1e-3
@@ -1763,9 +2263,11 @@ def expected_duration_days(case: Case) -> float:
 
 
 def initial_intervals(case: Case) -> int:
-    """The mesh for the expected duration (the rocket equation on the expected Δv, over the thrust
-    fraction): about two days an interval, at least four per node interval, a multiple of
-    nodes - 1."""
+    """Return the number of mesh intervals that luneor selects for the case.
+
+    There is approximately one interval for two days of the expected duration. There are at least
+    four intervals between two costate nodes.
+    """
     days = expected_duration_days(case)
     per_node = max(4, math.ceil(days / 2.0 / (case.settings.nodes - 1)))
     return per_node * (case.settings.nodes - 1)
@@ -1810,18 +2312,20 @@ def _settled(case: Case) -> tuple[Case, tuple[str, ...]]:
     t = case.target
     if t.e is not None and t.e > 0.0 and t.argument_of_perigee_deg is None and case.start.e == 0.0:
         notes.append(
-            "From a circular start every argument of perigee costs the same (J2 turns the perigee "
-            "uniformly): the target's argument of perigee was taken as 0°."
+            "The start orbit is circular, so all the arguments of perigee of the target cost the "
+            "same. The design uses an argument of perigee of 0°. To use a different one, set "
+            "target.argument_of_perigee."
         )
         case = replace(case, target=replace(t, argument_of_perigee_deg=0.0))
     seed = switch_on_eccentricity(case)
     if case.about_moon and seed > SWITCH_ON_LIMIT:
         notes.append(
-            f"The engine is {seed / 2.0:.2%} of the Moon's gravity at the start's apolune: "
-            f"switched on there it leaves the orbit an eccentricity of about {seed:.3f} that the "
-            "averaged design does not hold, and on an inclined orbit the Earth's pull grows it. "
-            "Fly the law and solve it again in the full dynamics (flight.resolve), or start the "
-            "spiral lower."
+            "At the apolune of the start orbit, the acceleration of the thrust is "
+            f"{seed / 2.0:.2%} of the gravity of the Moon. When the engine starts there, the orbit "
+            f"gets an eccentricity of approximately {seed:.3f}. The averaged design does not "
+            "include this eccentricity. On an inclined orbit, the gravity of the Earth then "
+            "increases it. Solve the transfer again in the full dynamics (flight.resolve), or use "
+            "a lower start orbit."
         )
     return case, tuple(notes)
 
@@ -1834,8 +2338,12 @@ SWITCH_ON_LIMIT = 5e-3
 
 
 def switch_on_eccentricity(case: Case) -> float:
-    """2 F / (m g) at the start's apolune: the eccentricity the engine leaves an orbit when it
-    switches on there, which the averaged design does not hold."""
+    """Return the eccentricity that the orbit gets when the engine starts.
+
+    It is 2 F / (m g) at the apogee of the start orbit, with the thrust F, the mass m and the local
+    gravity g. The averaged design does not include this eccentricity. About the Moon, if it is more
+    than 0.005, luneor adds a note to the transfer.
+    """
     o, sc = case.start, case.spacecraft
     r = o.a_km * (1.0 + o.e)
     gravity = case.body.mu_km3_s2 / (r * r)  # km/s^2
@@ -1880,8 +2388,8 @@ def _without_the_sun(
     s = case.settings
     setup.path = [c for c in path_constraints(case) if c.function != "sun_angle"]
     if progress is not None:
-        progress(f"solving on {intervals} intervals without the Sun's line, as the first guess")
-    heard = log.begin(f"{stage}{intervals} intervals, without the Sun's line", intervals, case)
+        progress(f"solving on {intervals} intervals without the Sun exclusion, as the first guess")
+    heard = log.begin(f"{stage}{intervals} intervals, without the Sun exclusion", intervals, case)
     try:
         t = lunorbit.transfer.collocated_transfer(
             setup,
@@ -1930,21 +2438,39 @@ def _any_start_node(case: Case, progress: Callable[[str], None] | None, log: Log
     t = _solve(replace(case, start=replace(case.start, node_deg=0.0)), progress, log)
     f = case.forces
     note = (
-        "The start's node is free, and so is the target's: every start node costs the same; "
-        "0° was taken."
+        "The ascending nodes of the start and of the target are both free. All the start nodes "
+        "cost the same, so the design uses 0°."
     )
     if f.sun or f.moon:
         note = (
-            "The start's node is free, and so is the target's: every start node costs nearly the "
-            "same (the Sun and the Moon make it differ, though little); 0° was taken."
+            "The ascending nodes of the start and of the target are both free. All the start nodes "
+            "cost almost the same, so the design uses 0°. Only the Sun and the Moon make a small "
+            "difference."
         )
     return replace(t, notes=(*t.notes, note), start_node_free=True)
 
 
 def fastest(case: Case) -> Transfer:
-    """The fastest transfer of the case (its objective the least time)."""
+    """Design the fastest transfer.
+
+    Arguments:
+        case: The case. Its objective must be the time.
+
+    Returns:
+        The transfer. Make sure that `converged` and `met` are `True`.
+
+    Raises:
+        DesignError: The objective of the case is the propellant, or the solver failed.
+
+    Example:
+        transfer = design.fastest(design.read_case("cases/gto-geo.yaml"))
+        print(transfer.summary())
+    """
     if case.objective.minimise != "time":
-        raise DesignError(f"{case.name}: the objective is the least propellant: design.solve")
+        raise DesignError(
+            f"{case.name}: the objective is the least propellant. Use design.solve in place of "
+            "design.fastest."
+        )
     return solve(case)
 
 
@@ -1954,19 +2480,35 @@ def solve(
     iterations: Callable[[Solve, Iteration], None] | None = None,
     attitudes: Callable[[attitude_.PointSolve, int], None] | None = None,
 ) -> Transfer:
-    """The transfer the case's objective asks: the fastest, or the least propellant for its
-    duration. `progress` hears each stage ("solving on 36 intervals", ...).
-    `iterations` hears each of the solver's iterations as it ends, with the solve it belongs to
-    (the command line's log). The transfer keeps every solve's iterations and
-    the diagnosis of the last at its last point (`solves`, `diagnosis`). `attitudes` hears each
-    attitude profile point's solve as it ends (`attitude.option: profile`), with the number of
-    points; their iterations are the profile's (`Transfer.attitude`). With `option: joint` it hears
-    each point's attitude solved alone, the joint solve's first guess (their records are not kept:
-    the points carry the joint solve's).
+    """Design the transfer for the objective of the case.
 
-    Raises DesignError where the solver fails outright; a solve that stops without converging is
-    returned with `converged` false (its summary says so). A free start node: lunorbit finds it
-    (`setup_of`)."""
+    Arguments:
+        case: The case.
+        progress: A function that luneor calls at the start of each stage, with a text such as
+            `"solving on 45 intervals"`.
+        iterations: A function that luneor calls after each iteration of the solver. Its arguments
+            are the `Solve` and the `Iteration`.
+        attitudes: A function that luneor calls each time that the attitude at one point is
+            complete. Its arguments are the `luneor.attitude.PointSolve` and the number of points.
+
+    Returns:
+        The transfer. If the solver stops before it converges, the function does not raise an error.
+        Make sure that `converged` and `met` are `True`.
+
+    Raises:
+        DesignError: The design is not possible, or the solver failed.
+
+    Example:
+        transfer = design.solve(case)
+        if not (transfer.converged and transfer.met):
+            print(transfer.stop)
+            print(transfer.diagnosis.text)
+
+    Notes:
+        With `Attitude.option` set to `"joint"`, `attitudes` receives the first guess: the attitude
+        at each point of the transfer without the joint solution. The transfer does not keep these
+        records.
+    """
     log = Log(iterations, attitudes)
     t = _solve(case, progress, log)
     return replace(t, solves=tuple(log.solves))
@@ -1980,7 +2522,7 @@ def _solve(
     solved, notes = _settled(case)
     s = solved.settings
     if s.nodes < 2:
-        raise DesignError("at least two nodes")
+        raise DesignError(f"{case.name}: settings.nodes is {s.nodes}. It must be at least 2.")
     try:
         setup = setup_of(solved)
     except lunorbit.Error as e:
@@ -2042,14 +2584,16 @@ def _solve(
         solved = replace(solved, start=replace(solved.start, node_deg=node))
         notes = (
             *notes,
-            f"The start's node is free: {node:.4f}° at the start, where the transfer meets the "
-            "target's plane at the arrival (found by the solve: lunorbit's start as a boundary).",
+            "The ascending node of the start is free. The design found a node of "
+            f"{node:.4f}° at the start. With this node, the transfer reaches the plane of the "
+            "target at the arrival.",
         )
     if solved.operations.excluding and not t.met:
         notes = (
             *notes,
-            "The thrust's line could not be held off the Sun's line: a law of more nodes "
-            "(settings.nodes) can turn around it (a GTO's near-radial stretch needs about ten).",
+            "The design cannot keep the thrust away from the Sun line. Use more costate nodes "
+            "(settings.nodes), so that the thrust law can turn around this line. A transfer from a "
+            "GTO needs approximately 10 nodes.",
         )
     history = _history(solved, t)
     law = Law(
@@ -2117,6 +2661,6 @@ def _attitude(
         )
         log.end(bool(r.converged), bool(r.met), r.stop)
     except lunorbit.Error as e:
-        raise DesignError(f"{case.name}: the attitude: {e}") from e
+        raise DesignError(f"{case.name}: luneor cannot solve the attitude: {e}") from e
     joined = r.transfer
     return joined, profile, _misses(setup, joined), _path_excursions(case, joined.path_excursions)

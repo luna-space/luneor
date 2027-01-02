@@ -3,9 +3,11 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The reference pages, docs/reference/: a page for each kind of case file, made from the field
-tables that read it (`luneor.tables`), and one for the commands, from their parser. Run after
-changing either, then commit the pages; tests/test_docs.py checks that they are current.
+"""Write the reference pages in docs/reference/.
+
+There is one page for each kind of case file, from the tables in `luneor.tables`, and one page for
+the commands, from the parser in `luneor.cli`. Run this script after you change one of them, and
+commit the pages. tests/test_docs.py checks that the pages are current.
 
     .venv/bin/python scripts/gen_reference.py
 """
@@ -13,6 +15,7 @@ changing either, then commit the pages; tests/test_docs.py checks that they are 
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,19 +24,19 @@ from lunorbit import config
 from luneor import cli, tables
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "reference"
-MADE = "<!-- Made by scripts/gen_reference.py; do not edit. -->"
+MADE = "<!-- Made by scripts/gen_reference.py. Do not edit. -->"
 TITLES = {
     "design": "The design case",
     "sweep": "The sweep",
     "budget": "The budget",
 }
 COMMANDS = {
-    "check": "reads case files and reports what is wrong in them",
-    "design": "the low-thrust transfer of a design case",
-    "sweep": "a design case over a grid of its values",
-    "budget": "the propellant and the time, line by line",
-    "init": "a workspace: the example case, the models and their public data",
-    "schema": "a kind's JSON Schema, for an editor's checks",
+    "check": "Reads case files, and shows their errors",
+    "design": "Designs a low-thrust transfer",
+    "sweep": "Designs a transfer for many values",
+    "budget": "Calculates the propellant and the duration of a mission",
+    "init": "Makes a folder with the example case, the models and their data",
+    "schema": "Writes the JSON Schema of a case file, for an editor",
 }
 
 
@@ -58,7 +61,7 @@ def plain_type(f: dict[str, Any], link) -> str:
     if kind == "bounds":
         return f"a range: `min`, `max`, or both ({type_text(f['item'], link)})"
     if kind == "part":
-        return f"path of its file, or {link(f['of'])} in place"
+        return f"path of a file, or a {link(f['of'])} in this file"
     if kind == "ratio":
         return "percentage" if f.get("percent") else "number or percentage"
     if kind == "epoch":
@@ -112,8 +115,16 @@ def row(*cells: str) -> str:
 def type_section(name: str, t: dict[str, Any], link) -> list[str]:
     lines = ["", f"## {name}", "", t["doc"]]
     for group in t.get("one_of", ()):
-        ways = ", or ".join(" and ".join(f"`{key}`" for key in keys) for keys in group["groups"])
-        lines += ["", f"One of: {ways}."]
+        ways = [
+            re.sub(r", (?=[^,]*$)", " and ", ", ".join(f"`{key}`" for key in keys))
+            for keys in group["groups"]
+        ]
+        lines += [
+            "",
+            "Give the keys of only one of these groups:",
+            "",
+            *(f"- {way}" for way in ways),
+        ]
     lines += [
         "",
         row("Key", "Type", "Units", "Default", "Limits", "Description"),
@@ -146,8 +157,11 @@ def kind_page(kind: str) -> str:
         "",
         MADE,
         "",
-        "A quantity is written with its unit (`500 km`, `300 mN`), in any unit of its dimension; the "
-        "units column lists the usual ones.",
+        "Write each quantity with its unit, for example `500 km` or `300 mN`. The column Units shows the usual "
+        "units. You can use all other units of the same dimension too.",
+        "",
+        "In the column Default, `required` means that you must give the key. If you omit a section, luneor uses the "
+        "defaults of its keys, or does what its description says.",
     ]
     for name, t in types.items():
         if name not in elsewhere:
@@ -167,10 +181,10 @@ def commands_page() -> str:
         "",
         MADE,
         "",
-        f"`{usage(parser).split(' [')[0]} --version` prints luneor's version and lunorbit's; `--help` after any "
-        "command prints what is below.",
+        f"`{usage(parser).split(' [')[0]} --version` shows the versions of luneor and lunorbit. "
+        "`luneor COMMAND --help` shows the arguments of a command.",
         "",
-        row("Command", "What it does"),
+        row("Command", "Task"),
         "|---|---|",
         *(row(f"[`luneor {name}`](#luneor-{name})", COMMANDS[name]) for name in subparsers.choices),
     ]
@@ -183,7 +197,7 @@ def commands_page() -> str:
             usage(p),
             "```",
             "",
-            row("Argument", "What it is"),
+            row("Argument", "Description"),
             "|---|---|",
         ]
         for action in p._actions:
@@ -195,13 +209,31 @@ def commands_page() -> str:
             )
             if action.option_strings and action.nargs != 0:
                 shown += f" `{action.metavar}`"
-            choices = f" ({', '.join(action.choices)})" if action.choices else ""
+            choices = (
+                f" One of: {', '.join(f'`{c}`' for c in action.choices)}." if action.choices else ""
+            )
             lines.append(row(shown, f"{action.help}{choices}"))
     lines += [
         "",
-        "`design`, `sweep` and `budget` exit 0 when every transfer was solved and reached its target (and a budget's "
-        "propellant fits its tank), 3 when not, the results written all the same, and 2 when a file, an argument or "
-        "a flight is wrong. `check` exits 1 when a file is wrong, `init` when the workspace could not be made.",
+        "## Exit status",
+        "",
+        row("Status", "Meaning"),
+        "|---|---|",
+        row("0", "The command was successful."),
+        row("1", "`check` found an error in a file, or `init` could not copy the data files."),
+        row(
+            "2",
+            "An argument or a case file is not correct, or a design failed, or the propagation of a thrust law "
+            "failed.",
+        ),
+        row(
+            "3",
+            "A solver did not converge, or a transfer does not reach its target, or the propellant of a budget "
+            "does not fit in the tank.",
+        ),
+        "",
+        "With the status 3, the command writes all its results. With the status 2, `sweep` also writes the results "
+        "of all points, and `design` writes the design if only the propagation failed.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -212,13 +244,14 @@ def index_page() -> str:
         "",
         MADE,
         "",
-        "What the case files take, key by key, and the commands.",
+        "These pages describe all the keys of the case files, and all the arguments of the commands.",
         "",
     ]
     lines += [f"- [{TITLES[kind]}]({kind}.md): `kind: {kind}`" for kind in TITLES]
     lines += ["- [The commands](commands.md)", ""]
     lines += [
-        "`luneor schema KIND` writes the JSON Schema of a kind, with which an editor checks a case as it is typed.",
+        "`luneor schema KIND` writes the JSON Schema of a kind of case file. With this schema, an editor can check "
+        "a case file while you write it.",
     ]
     return "\n".join(lines) + "\n"
 

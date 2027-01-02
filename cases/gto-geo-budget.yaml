@@ -2,12 +2,17 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-# The propellant budget of the GTO to GEO transfer (cases/gto-geo.yaml). Every margin is the
-# analyst's to set: none is assumed. These follow ESA's margin philosophy for science assessment
-# studies (SRE-PA/2011.097, issue 1 revision 3, 2012): 5 % on a calculated manoeuvre's delta v, an
-# extra 5 % of delta v for navigation with electric propulsion, 2 % of the propellant as residual.
-# The navigation line is the analyst's figure for what the dispersions add; the tank is
-# illustrative.
+#
+# The propellant budget of the transfer from the GTO to GEO (gto-geo.yaml).
+#
+# You set all the margins. A margin that you do not give is 0. This example uses the margin
+# philosophy of ESA for science assessment studies (SRE-PA/2011.097, issue 1, revision 3, 2012):
+#
+# - 5 % on the delta-v of a calculated manoeuvre
+# - a further 5 % of the delta-v for the navigation with electric propulsion
+# - 2 % of the propellant as the residual.
+#
+# The capacity of the tank is only an example.
 kind: budget
 name: GTO to GEO, the propellant budget
 design: gto-geo.yaml

@@ -1,13 +1,14 @@
 # `luneor.flown`
 
-[The law flown](../guide/design.md#the-law-flown) in the guide shows this at work.
+This module propagates the thrust law of a design in the full dynamics. [Propagate the thrust
+law](../guide/design.md#propagate-the-thrust-law) in the guide shows how to use it.
 
 ```{eval-rst}
 .. automodule:: luneor.flown
    :no-index:
 ```
 
-## The flight
+## The propagation
 
 ```{eval-rst}
 .. autoclass:: luneor.flown.Flown

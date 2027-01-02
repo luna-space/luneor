@@ -1,13 +1,13 @@
 # `luneor.cases`
 
-The case files read and written, for a tool of one's own around them.
+Use this module if you write a tool of your own that reads or writes case files.
 
 ```{eval-rst}
 .. automodule:: luneor.cases
    :no-index:
 ```
 
-## Reading and writing
+## Read and write case files
 
 ```{eval-rst}
 .. autoclass:: luneor.cases.Document

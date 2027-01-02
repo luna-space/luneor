@@ -2,8 +2,11 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The central bodies' constants the tools use: the Earth's as lunorbit's tests have them, the
-Moon's from the field a universe names (`moon_of`)."""
+"""The constants of the central bodies.
+
+`EARTH` contains the constants of the Earth. About the Moon, `moon_of` gets the constants from a
+universe document of lunorbit.
+"""
 
 import math
 from dataclasses import dataclass
@@ -12,8 +15,17 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Body:
-    """A central body: its gravitational parameter, equatorial radius, J2 and J3 (unnormalised),
-    its rotation rate [rad/s] (its atmosphere's) and its flattening."""
+    """The constants of a central body.
+
+    Attributes:
+        name: The name.
+        mu_km3_s2: The gravitational parameter [km^3/s^2].
+        radius_km: The equatorial radius [km].
+        j2: The J2 term of the gravity field, not normalised.
+        j3: The J3 term of the gravity field, not normalised.
+        rotation_rad_s: The rotation rate of the body and its atmosphere [rad/s].
+        flattening: The flattening of the ellipsoid.
+    """
 
     name: str
     mu_km3_s2: float
@@ -41,9 +53,18 @@ G0_KM_S2 = 9.80665e-3
 
 
 def zonals(path: str | Path) -> tuple[float, float, float, float]:
-    """A spherical harmonics table of PDS's SHADR form (GL1800F's): its reference radius [km], its
-    gravitational parameter [km^3/s^2], and J2 and J3 unnormalised (J_n = -sqrt(2 n + 1) C_n0, the
-    table's coefficients fully normalised)."""
+    """Read the first terms of a gravity field from a file in the SHADR format.
+
+    Arguments:
+        path: The path of the file.
+
+    Returns:
+        The reference radius [km], the gravitational parameter [km^3/s^2], J2 and J3. J2 and J3 are
+        not normalised.
+
+    Raises:
+        ValueError: The file does not contain C20 and C30.
+    """
     radius = gm = None
     c = {}
     with open(path, encoding="ascii") as f:
@@ -58,18 +79,32 @@ def zonals(path: str | Path) -> tuple[float, float, float, float]:
             if n > 3:
                 break
     if radius is None or set(c) != {2, 3}:
-        raise ValueError(f"{path}: not a spherical harmonics table with C20 and C30")
+        raise ValueError(
+            f"{path}: the file is not a gravity field in the SHADR format with C20 and C30."
+        )
     return radius, gm, -math.sqrt(5.0) * c[2], -math.sqrt(7.0) * c[3]
 
 
 def moon_of(universe, dynamics: str) -> Body:
-    """The Moon as a universe's dynamics about it has it (lunorbit's `Universe.load`, its
-    gm resolved): the body's gm, and the radius, J2 and J3 of its field (the dynamics'
-    SphericalHarmonics term of the Moon; without one the body's radius and no J2)."""
+    """Return the constants of the Moon from a universe.
+
+    The radius, J2 and J3 come from the gravity field of the dynamics. Without a gravity field, the
+    radius is that of the body, and J2 and J3 are 0.
+
+    Arguments:
+        universe: The universe of lunorbit.
+        dynamics: The name of the dynamics about the Moon.
+
+    Raises:
+        ValueError: The universe has no body with the name `Moon`, or no dynamics with this name.
+    """
     moon = next((b for b in universe.bodies if b.name == "Moon"), None)
     about = next((d for d in universe.dynamics if d.name == dynamics), None)
     if moon is None or about is None:
-        raise ValueError(f"no Moon or no dynamics {dynamics!r} in the universe")
+        raise ValueError(
+            "The universe has no body with the name 'Moon', or no dynamics with the name "
+            f"{dynamics!r}."
+        )
     fields = [
         f for f in about.forces if type(f).__name__ == "SphericalHarmonics" and f.body == "Moon"
     ]

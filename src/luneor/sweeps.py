@@ -2,15 +2,15 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""Sweeps: a design case solved over a grid of its values.
+"""Design a case for a grid of values.
 
-A sweep takes a design case and varies some of its values, every combination of them (a grid),
-each point a design of its own, and its law flown where the sweep asks. The variables are keys of
-the case file as written (`spacecraft.thrust`, `target.altitude`, `flight.epoch`), their values
-with units, listed or spaced evenly:
+A sweep contains a design case and some variables. Each variable is a key of the case file with a
+list of values. luneor designs the transfer for each combination of the values. If the sweep asks
+for it, luneor also propagates the thrust law of each transfer.
 
+Example:
     kind: sweep
-    name: GTO to GEO over thrust and mass
+    name: GTO to GEO for different thrusts and masses
     design: gto-geo.yaml
     variables:
       - key: spacecraft.thrust
@@ -23,16 +23,9 @@ with units, listed or spaced evenly:
         to: 1200 kg
         count: 5
 
-In Python:
-
-    from luneor import sweeps
-
-    sweep = sweeps.read_sweep("cases/gto-geo-sweep.yaml")
-    result = sweeps.run(sweep)
-    result.write("results/gto-geo-sweep")
-
-The points run in processes, the cores shared among them (lunorbit's answers do not depend on the
-number of threads).
+Notes:
+    luneor calculates the points in parallel processes, and divides the CPU cores between them. The
+    number of processes does not change the results.
 """
 
 from __future__ import annotations
@@ -66,11 +59,16 @@ UNIFORM_SCALES = ("TDB", "TT", "TAI", "GPS")
 
 @dataclass(frozen=True)
 class Variable:
-    """A value of the case varied: its key in the case file (dotted) and its values as written.
+    """One key of the design case, with its values.
 
-    kind: "number" (each value a number with the unit `unit`, or without one), "epoch" (each an
-        epoch in the time scale `unit`), or "text".
-    numbers: each value in `unit` (numbers only).
+    Use `Variable.of` to make a variable. It finds the type and the unit of the values.
+
+    Attributes:
+        key: The key with its section, for example `spacecraft.thrust`.
+        values: The values, as you write them in a case file.
+        kind: The type of the values: `"number"`, `"epoch"` or `"text"`.
+        unit: The unit of the numbers, or the time scale of the epochs.
+        numbers: For the type `"number"`, the values in `unit`.
     """
 
     key: str
@@ -81,13 +79,24 @@ class Variable:
 
     @property
     def label(self) -> str:
-        """The key with its unit, as a column's or an axis's title."""
+        """The key with its unit, for the title of a column or of an axis."""
         return f"{self.key} [{self.unit}]" if self.unit else self.key
 
     @classmethod
     def of(cls, key: str, values: Sequence[Any]) -> Variable:
-        """A variable of values as a case file has them: numbers with one unit (converted to the
-        first value's), epochs in one time scale, or text."""
+        """Return a variable from values as you write them in a case file.
+
+        If the values have different units, `Variable.numbers` contains them in the unit of the
+        first value.
+
+        Arguments:
+            key: The key with its section, for example `"spacecraft.thrust"`.
+            values: The values: numbers with a unit, numbers without a unit, epochs in one time
+                scale, or other texts.
+
+        Example:
+            thrust = sweeps.Variable.of("spacecraft.thrust", ["200 mN", "300 mN", "0.4 N"])
+        """
         values = tuple(values)
         texts = [str(v) for v in values]
         epochs = [_EPOCH.fullmatch(t) for t in texts]
@@ -106,8 +115,9 @@ class Variable:
         return cls(key, values)
 
     def axis_values(self) -> list[Any]:
-        """The values on a chart's axis: numbers, epochs as ISO text (without their scale), or
-        the text."""
+        """Return the values for the axis of a chart: numbers, epochs without the time scale, or
+        text.
+        """
         if self.kind == "number":
             return list(self.numbers)
         if self.kind == "epoch":
@@ -115,7 +125,11 @@ class Variable:
         return [str(v) for v in self.values]
 
     def column(self, k: int) -> float | str:
-        """The k-th value in a table: the number in `unit`, else as written."""
+        """Return one value for a table: the number in `unit`, or the text.
+
+        Arguments:
+            k: The index of the value.
+        """
         return self.numbers[k] if self.kind == "number" else str(self.values[k])
 
 
@@ -124,7 +138,7 @@ def _in_unit(text: str, unit: str) -> float:
     if unit == "%":
         m = _NUMBER.fullmatch(text)
         if m is None or m.group(2) != "%":
-            raise ValueError(f"'{text}': a percentage")
+            raise ValueError(f"'{text}' must be a percentage, for example '80 %'.")
         return float(m.group(1))
     if not unit:
         return float(text)
@@ -132,10 +146,25 @@ def _in_unit(text: str, unit: str) -> float:
 
 
 def spaced(start: str, end: str, count: int) -> list[str]:
-    """`count` values evenly from `start` to `end`, both included: numbers with a unit (in the
-    start's unit), or epochs in a time scale without leap seconds."""
+    """Return values with equal distances, from a first value to a last value.
+
+    Arguments:
+        start: The first value: a number with its unit, or an epoch.
+        end: The last value.
+        count: The number of values, with the first and the last value. It is 2 or more.
+
+    Returns:
+        The values as text. Numbers have the unit of `start`.
+
+    Raises:
+        ValueError: The two values do not have the same type or the same time scale, or `count` is
+            less than 2. Epochs must have a time scale without leap seconds: TDB, TT, TAI or GPS.
+
+    Example:
+        sweeps.spaced("200 mN", "400 mN", 3)  # ["200 mN", "300 mN", "400 mN"]
+    """
     if count < 2:
-        raise ValueError(f"count {count}: at least 2")
+        raise ValueError(f"count is {count}. It must be at least 2.")
     first, last = _EPOCH.fullmatch(start), _EPOCH.fullmatch(end)
     number = _NUMBER.fullmatch(start)
     if not first and number:
@@ -144,14 +173,19 @@ def spaced(start: str, end: str, count: int) -> list[str]:
         b = _in_unit(end, unit)
         return [f"{a + (b - a) * k / (count - 1):.12g} {unit}".rstrip() for k in range(count)]
     if not (first and last):
-        raise ValueError(f"'{start}' to '{end}': numbers with a unit, or two epochs")
+        raise ValueError(
+            f"'{start}' and '{end}' must be two numbers with their units, or two epochs."
+        )
     scale = first.group(2)
     if last.group(2) != scale:
-        raise ValueError(f"'{start}' to '{end}': two time scales")
+        raise ValueError(
+            f"'{start}' and '{end}' have two time scales. Use the same time scale for the two "
+            "epochs."
+        )
     if scale not in UNIFORM_SCALES:
         raise ValueError(
-            f"epochs in {scale}: spaced evenly only in a scale without leap seconds "
-            f"({', '.join(UNIFORM_SCALES)})"
+            f"'{start}' has the time scale {scale}. Epochs with equal distances must have a time "
+            f"scale without leap seconds: {', '.join(UNIFORM_SCALES)}."
         )
     t0, t1 = (datetime.fromisoformat(m.group(1)) for m in (first, last))
     step = (t1 - t0) / (count - 1)
@@ -165,7 +199,13 @@ def spaced(start: str, end: str, count: int) -> list[str]:
 
 @dataclass(frozen=True)
 class Point:
-    """A point of the grid: its values (one per variable, as written) and its design case."""
+    """One point of the grid.
+
+    Attributes:
+        index: The index of the point.
+        values: One value for each variable.
+        case: The design case with these values.
+    """
 
     index: int
     values: tuple[Any, ...]
@@ -174,8 +214,18 @@ class Point:
 
 @dataclass(frozen=True)
 class Sweep:
-    """A sweep: the variables, the grid's points, whether each point's law is flown, the
-    processes (0: one per core), and whether each point's full results are written."""
+    """The variables of a sweep and the points of its grid.
+
+    Attributes:
+        name: The name of the sweep in the results.
+        variables: The variables.
+        points: The points of the grid, from `grid`.
+        fly: With `True`, luneor propagates the thrust law at each point (`luneor.flown`).
+        processes: The number of processes. 0 uses one process for each core that luneor can use,
+            and a maximum of one for each point.
+        details: With `True`, the command `luneor sweep` writes the full results of each point.
+        base: The path and the SHA-256 of the file of the design case.
+    """
 
     name: str
     variables: tuple[Variable, ...]
@@ -183,7 +233,7 @@ class Sweep:
     fly: bool = False
     processes: int = 0
     details: bool = False
-    base: dict[str, str] | None = None  # the base case file: path and SHA-256
+    base: dict[str, str] | None = None
 
 
 def _set(data: dict[str, Any], key: str, value: Any) -> None:
@@ -193,19 +243,29 @@ def _set(data: dict[str, Any], key: str, value: Any) -> None:
     for k, part in enumerate(parts[:-1]):
         child = node.setdefault(part, {})
         if not isinstance(child, dict):
-            raise ValueError(f"{'.'.join(parts[: k + 1])} is a value, not a section")
+            raise ValueError(f"{'.'.join(parts[: k + 1])} is a value and not a section.")
         node = child
     if isinstance(node.get(parts[-1]), dict):
-        raise ValueError(f"{key} is a section: vary one of its values")
+        raise ValueError(f"{key} is a section. Give the key of one of its values.")
     node[parts[-1]] = value
 
 
 def grid(
     base: cases.Document, variables: Sequence[Variable], where: str | None = None
 ) -> list[Point]:
-    """The design case of every combination of the variables' values (the first varying
-    slowest), each read from the base case file with the values set. Errors name the point and
-    `where` (the sweep file) if given."""
+    """Return the points for all the combinations of the values.
+
+    The value of the last variable changes first from one point to the next.
+
+    Arguments:
+        base: The parsed file of the design case.
+        variables: The variables.
+        where: The name of the sweep file, for the messages.
+
+    Raises:
+        luneor.cases.CaseError: The case is not correct with the values of a point. The message
+            gives the point.
+    """
     name = base.data.get("name") or base.path.stem
     points = []
     for index, values in enumerate(itertools.product(*(v.values for v in variables))):
@@ -229,7 +289,10 @@ def _variable(s: config.Values, raw: dict[str, Any]) -> Variable:
     key = s["key"]
     if not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", key):
         raise cases.fail(
-            s, "key", f"a dotted key of the design case ('spacecraft.thrust'), not {key!r}"
+            s,
+            "key",
+            f"{key!r} is not a key of the design case. Write the section, a dot and the key, for "
+            "example 'spacecraft.thrust'",
         )
     if s.chosen("values") == "values":
         values = list(raw["values"])
@@ -239,7 +302,7 @@ def _variable(s: config.Values, raw: dict[str, Any]) -> Variable:
         except ValueError as e:
             raise cases.fail(s, "from", str(e)) from None
     if len(set(map(str, values))) != len(values):
-        raise cases.fail(s, "values", "a value twice")
+        raise cases.fail(s, "values", "two of the values are the same. Remove one of them")
     return Variable.of(key, values)
 
 
@@ -260,8 +323,14 @@ def _base(top: config.Values, document: cases.Document) -> cases.Document:
 
 
 def sweep_of(document: cases.Document) -> Sweep:
-    """The sweep of a parsed case file (`kind: sweep`), read by its table (`tables.SWEEP_CASE`):
-    every point's case read and checked."""
+    """Return the sweep from a parsed case file of the kind `sweep`.
+
+    Arguments:
+        document: The parsed case file.
+
+    Raises:
+        luneor.cases.CaseError: The sweep, the design case or a point of the grid has an error.
+    """
     if isinstance(in_place := document.data.get("design"), dict):
         cases.refuse_renamed(
             cases.Document(document.path, document.sha256, in_place),
@@ -275,17 +344,22 @@ def sweep_of(document: cases.Document) -> Sweep:
     variables = [_variable(s, raw[k]) for k, s in enumerate(top["variables"])]
     keys = [v.key for v in variables]
     if len(set(keys)) != len(keys):
-        raise cases.fail(top, "variables", "a key twice")
+        raise cases.fail(top, "variables", "two variables have the same key. Remove one of them")
     for v in variables:
         if v.key.startswith("flight.") and not fly:
             raise cases.fail(
                 top,
                 "fly",
-                f"{v.key} varies but the law is not flown (fly: true): every point would be the "
-                "same design",
+                f"the variable {v.key} is a key of the flight, but the sweep does not propagate "
+                "the thrust law. Set 'fly: true'",
             )
     if fly and "flight" not in base.data:
-        raise cases.fail(top, "fly", "the design case has no flight section: where to fly the law")
+        raise cases.fail(
+            top,
+            "fly",
+            "the design case has no flight section. Add it to the design case, or remove "
+            "'fly: true'",
+        )
     points = grid(base, variables, str(document.path))
     return Sweep(
         name=top["name"] or document.path.stem,
@@ -299,7 +373,16 @@ def sweep_of(document: cases.Document) -> Sweep:
 
 
 def read_sweep(path: str | Path) -> Sweep:
-    """Reads a sweep case file."""
+    """Read a sweep file.
+
+    The function also examines the design case at each point of the grid.
+
+    Arguments:
+        path: The path of the file.
+
+    Raises:
+        luneor.cases.CaseError: The sweep, the design case or a point of the grid has an error.
+    """
     return sweep_of(cases.load(path))
 
 
@@ -308,8 +391,28 @@ def read_sweep(path: str | Path) -> Sweep:
 
 @dataclass(frozen=True)
 class Outcome:
-    """A point's design: its numbers, the solver's status, the orbit reached against the target
-    where its law was flown, the error where the design failed outright, the time it took."""
+    """The result at one point of the grid.
+
+    The numbers are NaN if the design failed.
+
+    Attributes:
+        index: The index of the point.
+        values: One value for each variable.
+        duration_days: The duration [days].
+        delta_v_m_s: The Δv [m/s].
+        propellant_kg: The propellant [kg].
+        final_mass_kg: The mass at the end of the transfer [kg].
+        revolutions: The number of revolutions.
+        converged: `True` if the solver found an optimum.
+        met: `True` if the transfer reaches the target.
+        iterations: The number of iterations in the last run of the solver.
+        intervals: The number of intervals of the collocation mesh.
+        reached_minus_target: The differences between the flight and the target, as in
+            `luneor.flown.Flown.reached_minus_target`. It is `None` if luneor did not propagate the
+            thrust law.
+        error: The message if the design or the propagation failed. If not, it is empty.
+        seconds: The calculation time [s].
+    """
 
     index: int
     values: tuple[Any, ...]
@@ -328,7 +431,7 @@ class Outcome:
 
     @property
     def ok(self) -> bool:
-        """Converged, the target met, and flown where asked."""
+        """`True` if the design converged, if it reaches the target, and if there is no error."""
         return self.converged and self.met and not self.error
 
 
@@ -373,10 +476,29 @@ def _solve(point: Point, fly: bool, threads: int | None, details: str | None) ->
 def run(
     sweep: Sweep, processes: int | None = None, details: str | Path | None = None
 ) -> SweepResult:
-    """Every point of the sweep: in `processes` worker processes (None: the sweep's; 0: 80 % of the
-    cores, at most one per point), the cores shared among them; with one process, inline on the
-    case's threads. With `details`, each point's full results go to details/<index> (the design
-    tool's directory)."""
+    """Design the transfer at each point of the sweep.
+
+    Arguments:
+        sweep: The sweep.
+        processes: The number of processes. `None` uses the number of the sweep.
+        details: A directory for the full results of each point. Each point has its own directory
+            there, with its index as the name: `000`, `001`.
+
+    Returns:
+        The results. If the design at a point fails, the function does not raise an error. Read
+        `Outcome.ok` and `Outcome.error`.
+
+    Example:
+        from luneor import sweeps
+
+        result = sweeps.run(sweeps.read_sweep("cases/gto-geo-sweep.yaml"))
+        print(result.summary())
+        result.write("results/gto-geo-sweep")
+
+    Notes:
+        With more than one process, Python starts your script again in each process. Put the call of
+        this function below `if __name__ == "__main__":`.
+    """
     clock = time.perf_counter()
     machine = cores()
     count = sweep.processes if processes is None else processes
@@ -416,7 +538,14 @@ REACHED = (
 
 @dataclass(frozen=True)
 class SweepResult:
-    """The sweep's outcomes, one per point in the grid's order."""
+    """The results of a sweep.
+
+    Attributes:
+        sweep: The sweep.
+        outcomes: The result at each point, in the sequence of the grid.
+        processes: The number of processes.
+        seconds: The calculation time [s].
+    """
 
     sweep: Sweep
     outcomes: tuple[Outcome, ...]
@@ -425,25 +554,28 @@ class SweepResult:
 
     @property
     def ok(self) -> int:
+        """The number of points that converged and reach the target, without an error."""
         return sum(o.ok for o in self.outcomes)
 
     def summary(self) -> str:
+        """Return the results as text, with one sentence on each line."""
         n = len(self.outcomes)
         good = [o for o in self.outcomes if o.ok]
-        text = f"{self.sweep.name}: {n} points, {self.ok} converged with the target met"
+        lines = [f"{self.sweep.name}: {self.ok} of {n} points converged and reached the target."]
         if good:
             d = [o.duration_days for o in good]
             m = [o.propellant_kg for o in good]
-            text += (
-                f"; duration {min(d):.2f} to {max(d):.2f} days, "
-                f"propellant {min(m):.3f} to {max(m):.3f} kg"
-            )
-        failed = n - len(good)
-        if failed:
-            text += f"; {failed} not (see the table)"
-        return text + f"; {self.seconds:.1f} s on {self.processes} processes"
+            lines += [
+                f"The duration is {min(d):.2f} to {max(d):.2f} days.",
+                f"The propellant is {min(m):.3f} to {max(m):.3f} kg.",
+            ]
+        if len(good) < n:
+            lines.append("The table in the report shows the points that failed.")
+        lines.append(f"The sweep took {self.seconds:.1f} s on {self.processes} processes.")
+        return "\n".join(lines)
 
     def columns(self) -> list[str]:
+        """Return the names of the columns of `sweep.csv`."""
         out = ["index", *[v.label for v in self.sweep.variables]]
         out += [name for name, *_ in OUTPUTS]
         out += ["final_mass_kg", "converged", "met", "iterations", "intervals"]
@@ -452,6 +584,7 @@ class SweepResult:
         return [*out, "seconds", "error"]
 
     def rows(self) -> list[list[Any]]:
+        """Return the rows of `sweep.csv`, one for each point."""
         positions = {}
         for k, v in enumerate(self.sweep.variables):
             positions[k] = {str(value): j for j, value in enumerate(v.values)}
@@ -469,6 +602,7 @@ class SweepResult:
         return out
 
     def to_dict(self) -> dict:
+        """Return the results as a dictionary, as in `sweep.json`."""
         s = self.sweep
         return {
             "name": s.name,
@@ -484,8 +618,17 @@ class SweepResult:
         }
 
     def write(self, directory: str | Path, case_file: cases.Document | None = None) -> Path:
-        """Writes the results directory: sweep.json, sweep.csv (a row per point) and report.html.
-        Returns the directory."""
+        """Write the results to a directory.
+
+        The function writes `report.html`, `sweep.json` and `sweep.csv`.
+
+        Arguments:
+            directory: The directory. The function makes it if it does not exist.
+            case_file: The sweep file. `sweep.json` then records its path and its checksum.
+
+        Returns:
+            The path of the directory.
+        """
         from luneor import reports
 
         out = Results(directory)

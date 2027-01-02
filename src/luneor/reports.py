@@ -2,14 +2,22 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""HTML reports: one self-contained page per result, readable offline (plotly's script inlined
-once), light and dark (the page's colours are CSS tokens; the charts follow the theme through a
-small script, plotly drawing its colours itself).
+"""Write the results as HTML reports.
 
-Charts follow the workspace's chart rules: one axis per chart (small multiples, never two
-scales), single series in the first categorical colour without a legend (the title names it),
-several series in the fixed categorical order with a legend and a table view beside them, a
-crosshair and tooltip on every line chart, recessive grids.
+Each report is one file, and you can open it without a network connection. The file contains the
+charts and the JavaScript library plotly that draws them. The colours follow the light or the dark
+theme of the browser.
+
+`luneor.design.Transfer.write`, `luneor.sweeps.SweepResult.write` and `luneor.budgets.Budget.write`
+call the functions of this module. You can also use `chart`, `trace`, `tile`, `fields` and `page` to
+write a report of your own.
+
+Example:
+    from luneor import reports
+
+    x = transfer.history.t_days
+    figure = reports.chart("Mass", "kg", [reports.trace(x, transfer.history.mass_kg, "mass")])
+    html = reports.page("My report", "The mass along the transfer.", reports.cards([figure]))
 """
 
 from __future__ import annotations
@@ -22,7 +30,7 @@ import plotly.graph_objects as go
 
 if TYPE_CHECKING:
     from luneor.budgets import Budget
-    from luneor.design import Transfer
+    from luneor.design import Forces, Transfer
     from luneor.flown import Flown
     from luneor.resolved import Resolved
     from luneor.sweeps import SweepResult
@@ -126,6 +134,14 @@ SCRIPT = """
 
 
 def chart(title: str, y_title: str, traces: list[go.Scatter], legend: bool = False) -> go.Figure:
+    """Return a line chart. The horizontal axis is the time from the start of the transfer [days].
+
+    Arguments:
+        title: The title.
+        y_title: The title of the vertical axis, usually the unit.
+        traces: The lines, from `trace`.
+        legend: With `True`, the chart has a legend.
+    """
     t = THEME["light"]
     fig = go.Figure(traces)
     fig.update_layout(
@@ -158,6 +174,16 @@ def chart(title: str, y_title: str, traces: list[go.Scatter], legend: bool = Fal
 
 
 def trace(x, y, name: str, slot: int = 0, fmt: str = ".4f", markers: bool = False) -> go.Scatter:
+    """Return one line of a chart.
+
+    Arguments:
+        x: The horizontal values.
+        y: The vertical values.
+        name: The name of the line.
+        slot: The index of the colour in `SERIES`, from 0 to 4.
+        fmt: The format of the values in the tooltip, for example `".3f"`.
+        markers: With `True`, the line has a marker at each value.
+    """
     return go.Scatter(
         x=x,
         y=y,
@@ -214,7 +240,7 @@ def _orbit_text(a_km, e, i_deg, node_deg, argp_deg, radius_km) -> str:
     size = f"a {a_km:.3f} km, e {e:.6g}"
     if e > 0.0:
         size += (
-            f" ({a_km * (1 - e) - radius_km:.1f} × {a_km * (1 + e) - radius_km:.1f} km), "
+            f" (altitude {a_km * (1 - e) - radius_km:.1f} × {a_km * (1 + e) - radius_km:.1f} km), "
             f"argument of perigee {argp_deg:.3f}°"
         )
     return f"{size}, i {i_deg:.4f}°, node {node_deg:.3f}°"
@@ -237,7 +263,7 @@ def _target_text(tg, radius_km) -> str:
     if tg.e is not None and tg.e > 0.0 and tg.a_km is not None:
         argp = tg.argument_of_perigee_deg
         shape = (
-            f"e {tg.e:.6g} ({tg.a_km * (1 - tg.e) - radius_km:.1f} × "
+            f"e {tg.e:.6g} (altitude {tg.a_km * (1 - tg.e) - radius_km:.1f} × "
             f"{tg.a_km * (1 + tg.e) - radius_km:.1f} km), argument of perigee "
             + ("free" if argp is None else f"{argp:.3f}°")
         )
@@ -246,15 +272,22 @@ def _target_text(tg, radius_km) -> str:
     else:
         shape = "e " + _span(tg.e, tg.e_range, "", ".6g")
         if tg.argument_of_perigee_deg is not None:
-            shape += f", the perigee's direction {tg.argument_of_perigee_deg:.3f}°"
-    node = "the node free" if tg.node_deg is None else f"node {tg.node_deg:.3f}°"
+            shape += f", argument of perigee {tg.argument_of_perigee_deg:.3f}°"
+    node = "node free" if tg.node_deg is None else f"node {tg.node_deg:.3f}°"
     a = _span(tg.a_km, tg.a_range_km, " km", ".3f")
     tolerance = f" (± {tg.tolerance_a_m:g} m)" if tg.a_km is not None else ""
     inclination = _span(tg.inclination_deg, tg.inclination_range_deg, "°", ".4f")
-    return f"a {a}{tolerance}, {shape}, i {inclination}; {node}"
+    return f"a {a}{tolerance}, {shape}, i {inclination}, {node}"
 
 
 def tile(label: str, value: str, unit: str = "") -> str:
+    """Return the HTML of a tile with one number.
+
+    Arguments:
+        label: The name of the number.
+        value: The number as text.
+        unit: The unit.
+    """
     return (
         f'<div class="tile"><div class="label">{html.escape(label)}</div>'
         f'<div class="value">{html.escape(value)}<span class="unit">{html.escape(unit)}</span>'
@@ -263,12 +296,19 @@ def tile(label: str, value: str, unit: str = "") -> str:
 
 
 def fields(rows: list[tuple[str, str]]) -> str:
+    """Return the HTML of a table with two columns: the names and the values."""
     body = "".join(f"<tr><th>{html.escape(k)}</th><td>{html.escape(v)}</td></tr>" for k, v in rows)
     return f"<table>{body}</table>"
 
 
 def page(title: str, lede: str, body: str) -> str:
-    """A self-contained page around `body`, with the theme script."""
+    """Return a full HTML page.
+
+    Arguments:
+        title: The title of the page. The function escapes its special characters.
+        lede: The first sentence below the title. The function escapes its special characters.
+        body: The HTML of the page below this sentence.
+    """
     import json
 
     script = SCRIPT % {"series": json.dumps(SERIES), "theme": json.dumps(THEME)}
@@ -309,21 +349,21 @@ def _flight_section(f: Flown, radius_km: float) -> tuple[str, list[go.Figure]]:
     r = f.reached
     rows = [
         ("Model", f.model),
-        ("Frame", f.frame),
+        ("Axes", f.frame),
         (
             "Start",
-            f"{f.flight.epoch}, the thrust from the true longitude "
-            f"{f.flight.true_longitude_deg:g}°; osculating a {s.a_km:.3f} km, e {s.e:.6f}, "
-            f"i {s.inclination_deg:.4f}°, whose mean elements are the start's "
-            f"({f.start_iterations} iterations)",
+            f"{f.flight.epoch}, at the true longitude {f.flight.true_longitude_deg:g}°. The "
+            f"osculating elements are a {s.a_km:.3f} km, e {s.e:.6f}, i {s.inclination_deg:.4f}°. "
+            "Their mean elements are those of the start orbit "
+            f"({f.start_iterations} iterations).",
         ),
         (
             "Flight − design",
-            f"at the last revolution a {a:+.1f} m, e {e:+.2e}, i {i:+.2e}°; the largest "
-            f"a {la:+.1f} m, e {le:+.2e}, i {li:+.2e}° ({len(f.t_days)} revolutions)",
+            f"at the last revolution: a {a:+.1f} m, e {e:+.2e}, i {i:+.2e}°. The largest in "
+            f"{len(f.t_days)} revolutions: a {la:+.1f} m, e {le:+.2e}, i {li:+.2e}°.",
         ),
         (
-            "Orbit reached",
+            "Orbit reached (mean)",
             _orbit_text(
                 r.a_km, r.e, r.inclination_deg, r.node_deg, r.argument_of_perigee_deg, radius_km
             )
@@ -331,8 +371,8 @@ def _flight_section(f: Flown, radius_km: float) -> tuple[str, list[go.Figure]]:
             .replace("argument of perigee nan°", "no argument of perigee"),
         ),
         ("Reached − target", _signed(f.reached_minus_target())),
-        ("Reached − the design's end", _signed(f.reached_minus_designed())),
-        ("Run", f"{f.steps} steps, {f.seconds:.1f} s"),
+        ("Reached − end of the design", _signed(f.reached_minus_designed())),
+        ("Propagation", f"{f.steps} steps, {f.seconds:.1f} s"),
     ]
     x = f.t_days
     charts = [
@@ -347,11 +387,13 @@ def _flight_section(f: Flown, radius_km: float) -> tuple[str, list[go.Figure]]:
         ),
     ]
     text = (
-        f"{fields(rows)}<p>The flight's mean elements (averages over a revolution either side, "
-        "computed by propagation) against the design's at each revolution: what the averaged "
-        "dynamics leave out. The orbit reached is the mean of the orbit coasting after the thrust "
-        "stops; it also carries the thrust's own short-period terms where the thrust stops, which "
-        "the averaged design does not place.</p>"
+        f"{fields(rows)}<p>luneor propagated the thrust law in the full dynamics of the model. The "
+        "charts show the mean elements of the flight minus those of the design, at each "
+        "revolution. These differences are the effects that the averaged dynamics do not "
+        "include.</p>"
+        "<p>The orbit reached is the mean orbit after the thrust stops. It also contains "
+        "short-period terms of the thrust, because the design does not give the position in the "
+        "last revolution at which the thrust stops.</p>"
     )
     return text, charts
 
@@ -363,43 +405,46 @@ def _drift_text(t: Transfer) -> str:
     if node_rate == 0.0:
         return ""
     return (
-        f" at the start, drifting {math.degrees(node_rate) * 86400.0:+.3f}°/day with J2 "
-        f"({t.case.target.node_deg + math.degrees(node_rate) * t.duration_days * 86400.0:.3f}° at "
-        "the arrival)"
+        f" at the start. J2 moves it by {math.degrees(node_rate) * 86400.0:+.3f}°/day, to "
+        f"{t.case.target.node_deg + math.degrees(node_rate) * t.duration_days * 86400.0:.3f}° at "
+        "the arrival."
     )
 
 
 def _objective_text(t: Transfer) -> str:
     o = t.case.objective
     if o.minimise == "time":
-        return "the least time"
+        return "the shortest duration"
     ops = t.case.operations
-    form = "one fraction for the transfer" if o.fraction == "one" else "a fraction per law node"
+    form = "one value for the transfer" if o.fraction == "one" else "a value at each costate node"
     return (
-        f"the least propellant for {o.duration_days:g} days, {form} free between "
-        f"{100 * ops.thrust_fraction_min:g} % and {100 * ops.thrust_fraction_max:g} %: "
-        f"{t.fraction_text()} found"
+        f"the least propellant for {o.duration_days:g} days. The thrust fraction has {form}, "
+        f"between {100 * ops.thrust_fraction_min:g} % and {100 * ops.thrust_fraction_max:g} %. "
+        f"The result is {t.fraction_text()}."
     )
+
+
+def _forces_text(f: Forces) -> str:
+    """The forces of the design, by name."""
+    names = ["the point mass of the central body"]
+    names += ["J2"] * f.j2 + ["J3"] * f.j3 + ["the drag"] * (f.drag is not None)
+    names += ["the gravity of the Sun"] * f.sun + ["the gravity of the Moon"] * f.moon
+    names += ["the gravity of the Earth"] * f.earth
+    return ", ".join(names)
 
 
 def _operations_text(t: Transfer) -> str:
     o = t.case.operations
-    shadow = ", the engine off in the Earth's shadow" if o.shadowed else ""
+    shadow = f". The engine is off in the shadow of the {t.case.body.name}." if o.shadowed else ""
     if not t.case.coasting:
-        return "thrust on throughout" + (" but in the Earth's shadow" if o.shadowed else "")
-    time = "the time in the light" if o.shadowed else "each revolution's time"
-    if len(t.fractions):
-        return (
-            f"thrust {t.fraction_text()} of {time} (free), the coasts "
-            + ("at the antinodes" if o.coasts == "nodes" else "where the thrust is least effective")
-            + shadow
-        )
+        return "continuous thrust" + shadow
+    time = "the time in sunlight" if o.shadowed else "each revolution"
     where = (
-        "the coasts at the antinodes, the thrust in arcs centred on the nodes"
+        "with the thrust arcs at the nodes and the coasts at the antinodes"
         if o.coasts == "nodes"
-        else "the coasts where the thrust is least effective"
+        else "with the coasts where the thrust has the smallest effect"
     )
-    return f"thrust {100 * o.thrust_fraction:g} % of {time}, {where}{shadow}"
+    return f"thrust {t.fraction_text()} of {time}, {where}{shadow}"
 
 
 def _thrust_text(t: Transfer) -> str:
@@ -409,17 +454,15 @@ def _thrust_text(t: Transfer) -> str:
     plural = "s" if arcs != [1] else ""
     shadow = t.case.operations.shadowed
     return (
-        f"The engine thrusts {t.fraction_text()} of "
-        + ("the time in the light" if shadow else "each revolution's time")
-        + (", and is off in the Earth's shadow" if shadow else "")
-        + f", in {count} arc{plural} a revolution: the "
-        + ("switch times the light" if shadow else "switch")
-        + " over a revolution at the start, the middle and the end of the transfer, against the "
-        f"{p.angle}. It is smoothed over a few degrees so that the design stays differentiable; "
-        "flown, each arc starts and stops where the switch crosses one half"
-        + (" and where the flight's model puts the shadow." if shadow else ".")
+        f"The engine is on during {t.fraction_text()} of "
+        + ("the time in sunlight" if shadow else "each revolution")
+        + (f", and it is off in the shadow of the {t.case.body.name}" if shadow else "")
+        + f". Each revolution has {count} thrust arc{plural}. The chart shows the thrust as a "
+        f"part of the full thrust, against the {p.angle}. The lines are one revolution at the "
+        "start, in the middle and at the end of the transfer. In the design, the engine switches "
+        "on and off smoothly, over a few degrees."
         + (
-            " The three times give the same switch."
+            " The three revolutions are the same."
             if float(abs(p.throttle - p.throttle[0]).max()) < 1e-3
             else ""
         )
@@ -432,7 +475,7 @@ def _thrust_figure(p) -> go.Figure:
         trace(p.angle_deg, p.throttle[k], f"{label}, day {p.t_days[k]:.1f}", slot=k, fmt=".3f")
         for k, label in enumerate(p.LABELS)
     ]
-    fig = chart("The thrust over a revolution", "on", traces, legend=True)
+    fig = chart("The thrust over a revolution", "part of the full thrust", traces, legend=True)
     fig.update_xaxes(title_text=f"{p.angle} [deg]", range=[0.0, 360.0], dtick=45)
     fig.update_yaxes(range=[-0.02, 1.05])
     fig.update_layout(height=340, margin={"b": 96})
@@ -445,32 +488,32 @@ def _resolved_section(r: Resolved, t: Transfer) -> str:
     import numpy as np
 
     verdict = (
-        "converged, the target met"
+        "an optimum that reaches the target"
         if r.converged and r.met
-        else "the target met, not optimal"
+        else "the transfer reaches the target, but it is not an optimum"
         if r.met
-        else "the target not met"
+        else "the transfer does not reach the target"
     )
     a = r.arrival
     rows = [
         ("Model", r.model),
-        ("Verdict", f"{verdict} ({r.stop}), {r.iterations} iterations, {r.seconds:.0f} s"),
+        ("Result", f"{verdict} ({r.stop}), {r.iterations} iterations, {r.seconds:.0f} s"),
         (
             "Duration",
             f"{r.duration_days:.4f} days, "
-            f"{(r.duration_days - r.designed_duration_days) * 24:+.2f} h against the design",
+            f"{(r.duration_days - r.designed_duration_days) * 24:+.2f} h from the design",
         ),
         (
             "Propellant",
             f"{r.propellant_kg:.3f} kg, "
-            f"{(r.propellant_kg - r.designed_propellant_kg) * 1e3:+.1f} g against the design",
+            f"{(r.propellant_kg - r.designed_propellant_kg) * 1e3:+.1f} g from the design",
         ),
-        ("The engine", f"on {100 * r.on_share:.2f} % of the time, {r.switches} switches"),
+        ("Engine", f"on during {100 * r.on_share:.2f} % of the time, {r.switches} switches"),
         (
-            "The law",
-            f"its nodes within {r.law_turn_deg:.3f}° of the design's"
+            "Thrust law",
+            f"the costates are within {r.law_turn_deg:.3f}° of those of the design"
             + (
-                f"; the start's node turned {r.node_turn_deg:.4f}°"
+                f", and the ascending node of the start moved by {r.node_turn_deg:.4f}°"
                 if r.node_turn_deg != 0.0
                 else ""
             ),
@@ -480,17 +523,18 @@ def _resolved_section(r: Resolved, t: Transfer) -> str:
             f"a {a.a_km:.3f} km, e {a.e:.6f}, i {a.inclination_deg:.5f}°",
         ),
         (
-            "Shooting",
+            "Multiple shooting",
             f"{r.segments} segments of {r.resolve.segment_days:g} days, "
-            f"{r.stages} stages ({', '.join(str(k) for k in r.stage_iterations)} iterations); "
-            f"{r.values} values in {r.values_seconds:.1f} s, {r.derivatives} partials in "
-            f"{r.derivatives_seconds:.1f} s",
+            f"{r.stages} stages, then the optimisation "
+            f"({', '.join(str(k) for k in r.stage_iterations)} iterations). "
+            f"{r.values} evaluations of the constraints in {r.values_seconds:.1f} s, and "
+            f"{r.derivatives} of the partials in {r.derivatives_seconds:.1f} s.",
         ),
     ]
     if not (r.converged and r.met) and r.worst_rows:
         rows.append(
             (
-                "Rows most violated",
+                "Largest violations, divided by the tolerance",
                 ", ".join(f"{name} {v:.2f}" for name, v in r.worst_rows),
             )
         )
@@ -505,12 +549,13 @@ def _resolved_section(r: Resolved, t: Transfer) -> str:
     )
     return (
         "<h2>Solved again in the full dynamics</h2>"
-        "<p>The design as the first guess of a multiple shooting in the flight's model: the law's "
-        "nodes, the duration and each segment end's state the unknowns, the segments flown by the "
-        "integrator with the thrust's arcs exact, the target met by the arrival's coasting "
-        "mean.</p>"
+        "<p>luneor solved the transfer again with multiple shooting, in the full dynamics of the "
+        "model. The design was the first guess. The free values are the costates at the nodes of "
+        "the thrust law, the duration, and the state at the end of each segment. The mean elements "
+        "of the orbit after the thrust stops must agree with the target.</p>"
         f"{fields(rows)}"
-        "<div class='scroll'><table><tr><th>node</th><th>days</th><th>turn from the design [°]</th>"
+        "<div class='scroll'><table><tr><th>costate node</th><th>days</th>"
+        "<th>angle from the design [°]</th>"
         f"</tr>{node_rows}</table></div>"
     )
 
@@ -518,9 +563,14 @@ def _resolved_section(r: Resolved, t: Transfer) -> str:
 def design_report(
     t: Transfer, flight: Flown | None = None, resolved: Resolved | None = None
 ) -> str:
-    """The design tool's report: the numbers, the case, the elements and the mass in time, and
-    the law; with the law flown, its section; with the design solved again in the full dynamics,
-    its section."""
+    """Return the HTML report of a transfer.
+
+    Arguments:
+        t: The transfer.
+        flight: The flight. If you give it, the report contains its differences from the design.
+        resolved: The result of multiple shooting. If you give it, the report contains a section
+            about it.
+    """
     import lunorbit
 
     import luneor
@@ -528,10 +578,14 @@ def design_report(
     case, h, law = t.case, t.history, t.law
     ok = t.converged and t.met
     status = (
-        '<span class="status good">✓ converged, the target met</span>'
+        '<span class="status good">✓ converged, and the transfer reaches the target</span>'
         if ok
         else '<span class="status critical">✗ '
-        + ("the target not reached" if not t.met else "not converged: not an optimum")
+        + (
+            "the transfer does not reach the target"
+            if not t.met
+            else "not converged: the transfer is not an optimum"
+        )
         + "</span>"
     )
     tiles = "".join(
@@ -558,32 +612,33 @@ def design_report(
         ("Target (mean)", _target_text(tg, case.body.radius_km) + _drift_text(t)),
         ("Objective", _objective_text(t)),
         ("Spacecraft", f"{sc.mass_kg:g} kg, {sc.thrust_mn:g} mN, Isp {sc.isp_s:g} s"),
-        ("Forces", "J2's secular rates" if case.forces.j2 else "the central body alone"),
+        ("Forces", _forces_text(case.forces)),
         ("Operations", _operations_text(t)),
     ]
     if t.edelbaum_delta_v_m_s is not None:
         case_rows.append(
             (
                 "Edelbaum's Δv",
-                f"{t.edelbaum_delta_v_m_s:.3f} m/s (a bound: the optimum is cheaper)",
+                f"{t.edelbaum_delta_v_m_s:.3f} m/s (the optimum with continuous thrust needs less)",
             )
         )
     for note in t.notes:
         case_rows.append(("Note", note))
     a = t.accuracy
     flown = (
-        f"the law flown by an integrator arrives within {a.miss_a_m:.2g} m in a, "
-        f"{a.miss_e:.2g} in e, {a.miss_inclination_deg:.2g}° in i"
+        "The error at the end, against a propagation of the averaged dynamics, is "
+        f"{a.miss_a_m:.2g} m in a, {a.miss_e:.2g} in e and {a.miss_inclination_deg:.2g}° in i."
         if math.isfinite(a.miss_a_m)
-        else "the law could not be flown by an integrator (an iterate far from the answer)"
+        else "The error is not known, because the propagation of the thrust law in the averaged "
+        "dynamics failed."
     )
     solver_rows = [
         (
             "Solver",
-            f"{t.iterations} iterations, {case.settings.nodes} nodes, {case.samples} points a "
-            "revolution",
+            f"{t.iterations} iterations, {case.settings.nodes} costate nodes, {case.samples} "
+            "points on each revolution",
         ),
-        ("Accuracy", f"{a.intervals} intervals ({a.refinements} refinements); {flown}"),
+        ("Accuracy", f"{a.intervals} intervals ({a.refinements} refinements). {flown}"),
     ]
     x = h.t_days
     charts = [
@@ -605,7 +660,7 @@ def design_report(
         )
     charts.append(chart("Mass", "kg", [trace(x, h.mass_kg, "mass", fmt=".3f")]))
     costates = chart(
-        "The law: unit costates at the nodes",
+        "The costates at the nodes of the thrust law (unit vectors)",
         "",
         [
             trace(law.t_days, law.costates[:, j], f"λ {n}", slot=j, markers=True)
@@ -638,7 +693,7 @@ def design_report(
     body = (
         f"<p>{status}</p><div class='tiles'>{tiles}</div>"
         f"<h2>The case</h2>{fields(case_rows)}"
-        f"<h2>The solve</h2>{fields(solver_rows)}"
+        f"<h2>The solver</h2>{fields(solver_rows)}"
         f"<h2>Mean elements and mass</h2><div class='grid'>{''.join(blocks[: len(charts)])}</div>"
         + (
             "<h2>The thrust over a revolution</h2>"
@@ -649,13 +704,13 @@ def design_report(
         + f"<h2>The thrust law</h2>{blocks[len(charts)]}"
         f"<div class='scroll'><table><tr><th>days</th>{node_head}</tr>{node_rows}</table></div>"
         + (
-            f"<h2>The law flown</h2>{flight_text}"
+            f"<h2>The flight</h2>{flight_text}"
             f"<div class='grid'>{''.join(blocks[len(charts) + 1 :])}</div>"
             if flight is not None
             else ""
         )
         + (_resolved_section(resolved, t) if resolved is not None else "")
-        + "<p>The data behind the charts: <a href='history.csv'>history.csv</a>, "
+        + "<p>The data of the charts: <a href='history.csv'>history.csv</a>, "
         "<a href='law.csv'>law.csv</a>"
         + (", <a href='thrust.csv'>thrust.csv</a>" if t.thrust is not None else "")
         + (", <a href='flight.csv'>flight.csv</a>" if flight is not None else "")
@@ -664,15 +719,15 @@ def design_report(
             if resolved is not None
             else ""
         )
-        + "; the numbers: <a href='transfer.json'>transfer.json</a>.</p>"
+        + ". The numbers: <a href='transfer.json'>transfer.json</a>.</p>"
         f"<footer>luneor {luneor.__version__}, lunorbit {lunorbit.__version__}. Averaged "
-        "dynamics, Hermite–Simpson collocation, LUNOPT's sparse SQP.</footer>"
+        "dynamics, Hermite–Simpson collocation and the solver LUNOPT.</footer>"
     )
     # The ends are the design's own: a target's element may be free or a range, with no value.
     kind = (
         "The fastest transfer"
         if case.objective.minimise == "time"
-        else "The least propellant for a given time"
+        else "The least propellant for a given duration"
     )
     lede = (
         f"{kind}: a {h.a_km[0]:.0f} → {h.a_km[-1]:.0f} km, e {h.e[0]:.4f} → {h.e[-1]:.4f}, "
@@ -682,7 +737,11 @@ def design_report(
 
 
 def cards(figures: list[go.Figure]) -> str:
-    """Charts in cards, plotly's script inlined with the first."""
+    """Return the HTML of some charts, each in its own card.
+
+    The HTML of the first chart contains the JavaScript of plotly. For this reason, call this
+    function only one time for each page.
+    """
     out = []
     for k, fig in enumerate(figures):
         out.append(
@@ -698,6 +757,7 @@ def cards(figures: list[go.Figure]) -> str:
 
 
 def cell(value) -> str:
+    """Return a value as the text of a table cell. NaN gives an empty text."""
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, float):
@@ -706,9 +766,12 @@ def cell(value) -> str:
 
 
 def sweep_report(r: SweepResult) -> str:
-    """The sweep's report: the outputs against the first variable, a line for each combination of
-    the others (at most five: beyond that the table and the CSV only), and the table of the points.
-    Only points converged with the target met are drawn."""
+    """Return the HTML report of a sweep.
+
+    The charts show the results against the first variable, with one line for each combination of
+    the other variables. They show only the points without an error that converged and reach the
+    target. If there are more than five combinations, the report has only the table.
+    """
     import lunorbit
 
     import luneor
@@ -717,7 +780,7 @@ def sweep_report(r: SweepResult) -> str:
     s = r.sweep
     first, rest = s.variables[0], s.variables[1:]
     good = [o for o in r.outcomes if o.ok]
-    tiles = [tile("Points", f"{len(r.outcomes)}"), tile("Converged, target met", f"{r.ok}")]
+    tiles = [tile("Points", f"{len(r.outcomes)}"), tile("Converged, target reached", f"{r.ok}")]
     if good:
         d = [o.duration_days for o in good]
         m = [o.propellant_kg for o in good]
@@ -730,9 +793,11 @@ def sweep_report(r: SweepResult) -> str:
     x_all = first.axis_values()
 
     def series(get, title: str, unit: str, fmt: str, floor: bool) -> go.Figure:
-        """An output against the first variable, a line per combination of the others. With
-        `floor`, the axis is at least 2 % of the values tall: a positive output that hardly changes
-        (the Δv over the thrust, to the mesh's 1e-6) is drawn flat, not as a signal."""
+        """A result against the first variable, with a line for each combination of the others.
+
+        With `floor`, the height of the axis is at least 2 % of the values. Then a result that
+        almost does not change (the Δv for different thrusts) looks flat.
+        """
         traces = []
         ys = []
         for slot, (key, members) in enumerate(groups.items()):
@@ -781,8 +846,9 @@ def sweep_report(r: SweepResult) -> str:
                 )
     else:
         note = (
-            f"<p>{len(groups)} combinations of the other variables: more than a chart's "
-            f"{len(SERIES['light'])} lines. The points are in the table and in sweep.csv.</p>"
+            f"<p>The other variables have {len(groups)} combinations. A chart can show a maximum "
+            f"of {len(SERIES['light'])} lines, so this report has no charts. All the points are in "
+            "the table and in sweep.csv.</p>"
         )
     head = "".join(f"<th>{html.escape(c)}</th>" for c in r.columns())
     body_rows = "".join(
@@ -791,22 +857,22 @@ def sweep_report(r: SweepResult) -> str:
     variables = fields(
         [(v.key, ", ".join(str(x) for x in v.values) + f" ({len(v.values)})") for v in s.variables]
     )
-    base = s.base["path"] if s.base else "given in Python"
-    about = fields([("Design case", base), ("Law flown", "yes" if s.fly else "no")])
+    base = s.base["path"] if s.base else "from Python"
+    about = fields([("Design case", base), ("Flight", "yes" if s.fly else "no")])
     body = (
         f"<div class='tiles'>{''.join(tiles)}</div>"
         f"<h2>The sweep</h2>{about}"
         f"<h2>The variables</h2>{variables}"
-        + (f"<h2>The outputs</h2><div class='grid'>{cards(charts)}</div>" if charts else note)
+        + (f"<h2>The results</h2><div class='grid'>{cards(charts)}</div>" if charts else note)
         + f"<h2>The points</h2><div class='scroll'><table><tr>{head}</tr>{body_rows}</table></div>"
         "<p>The data: <a href='sweep.csv'>sweep.csv</a>, <a href='sweep.json'>sweep.json</a>. "
-        "A point not converged, without the target met or not flown is in the table, not in the "
-        "charts.</p>"
+        "The table shows all the points. The charts show only the points without an error that "
+        "converged and reach the target.</p>"
         f"<footer>luneor {luneor.__version__}, lunorbit {lunorbit.__version__}. "
-        f"{len(r.outcomes)} designs in {r.seconds:.1f} s on {r.processes} processes.</footer>"
+        f"{len(r.outcomes)} designs in {r.seconds:.1f} s with {r.processes} processes.</footer>"
     )
     lede = (
-        f"The fastest transfer over {len(r.outcomes)} points: "
+        f"A transfer for each of the {len(r.outcomes)} points of the grid: "
         + " × ".join(f"{v.key} ({len(v.values)})" for v in s.variables)
         + "."
     )
@@ -814,8 +880,7 @@ def sweep_report(r: SweepResult) -> str:
 
 
 def budget_report(b: Budget) -> str:
-    """The budget's report: the totals, the lines in order with their margins and the mass after
-    each, the totals' margins, the hold's drag, and the transfer (its own report beside)."""
+    """Return the HTML report of a budget."""
     import lunorbit
 
     import luneor
@@ -825,26 +890,26 @@ def budget_report(b: Budget) -> str:
         status = ""
     elif b.fits:
         status = (
-            f'<p><span class="status good">✓ within the tank: {b.load_kg:.3f} of '
-            f"{c.tank_kg:g} kg</span></p>"
+            f'<p><span class="status good">✓ the propellant fits in the tank: '
+            f"{b.load_kg:.3f} kg of {c.tank_kg:g} kg</span></p>"
         )
     else:
         status = (
-            f'<p><span class="status critical">✗ over the tank: {b.load_kg:.3f} kg against '
-            f"{c.tank_kg:g} kg</span></p>"
+            f'<p><span class="status critical">✗ the propellant does not fit in the tank: '
+            f"{b.load_kg:.3f} kg, and the capacity is {c.tank_kg:g} kg</span></p>"
         )
     t = b.transfer
     if not (t.converged and t.met):
         status += (
-            '<p><span class="status critical">✗ the transfer is not an optimum reaching the '
-            "target: its line is not a budget</span></p>"
+            '<p><span class="status critical">✗ the transfer is not an optimum that reaches '
+            "the target. Do not use its line.</span></p>"
         )
     tiles = "".join(
         [
             tile("Propellant to load", f"{b.load_kg:.3f}", " kg"),
             tile("Δv with margins", f"{b.delta_v_m_s:.1f}", " m/s"),
-            tile("Time", f"{b.duration_days:.1f}", " days"),
-            tile("Dry mass left", f"{b.dry_mass_kg:.2f}", " kg"),
+            tile("Duration", f"{b.duration_days:.1f}", " days"),
+            tile("Dry mass", f"{b.dry_mass_kg:.2f}", " kg"),
         ]
     )
 
@@ -865,10 +930,10 @@ def budget_report(b: Budget) -> str:
         for line in b.lines
     )
     totals = [
-        ("The lines", b.propellant_kg),
+        ("Sum of the lines", b.propellant_kg),
         (f"System margin, {100 * c.system_margin:g} % of the lines", b.system_kg),
-        (f"Residual, {100 * c.residual:g} % of the load", b.residual_kg),
-        ("To load", b.load_kg),
+        (f"Residual, {100 * c.residual:g} % of the propellant to load", b.residual_kg),
+        ("Propellant to load", b.load_kg),
     ]
     total_rows = "".join(
         f"<tr><th>{html.escape(k)}</th><td colspan='3'></td><td class='n'>{v:.4f}</td>"
@@ -887,7 +952,7 @@ def budget_report(b: Budget) -> str:
         (
             "Transfer",
             f"{t.duration_days:.2f} days, Δv {t.delta_v_m_s:.2f} m/s, "
-            f"{t.revolutions:.0f} revolutions; its report: transfer/report.html",
+            f"{t.revolutions:.0f} revolutions",
         ),
     ]
     if c.tank_kg is not None:
@@ -895,30 +960,30 @@ def budget_report(b: Budget) -> str:
     drag = ""
     if b.drag is not None:
         d = b.drag
-        drag = "<h2>The hold's drag</h2>" + fields(
+        drag = "<h2>The drag during the hold</h2>" + fields(
             [
                 ("Model", d.model),
                 (
                     "Spacecraft",
                     f"{d.area_m2:g} m², drag coefficient {d.drag_coefficient:g}, {d.mass_kg:g} kg",
                 ),
-                ("Mean a lost", f"{d.decay_m:.1f} m over the hold"),
-                ("Δv to restore it", f"{d.delta_v_m_s:.3f} m/s (v Δa / 2a)"),
+                ("Decrease of the mean semi-major axis", f"{d.decay_m:.1f} m"),
+                ("Δv to correct it", f"{d.delta_v_m_s:.3f} m/s (v Δa / 2a)"),
             ]
         )
     body = (
         f"{status}<div class='tiles'>{tiles}</div>"
         f"<h2>The lines</h2>{table}"
-        "<p>Each line's propellant from the mass at its start (the rocket equation on its Δv with "
-        "its margin), or as given. The navigation line is the stochastic part at the chosen "
-        "percentile: given until the navigation analysis computes it.</p>"
+        "<p>The rocket equation gives the propellant of a line from the mass before it and the Δv "
+        "with its margin. If a line has a propellant mass in place of a Δv, luneor adds only the "
+        "margin. luneor does not calculate the navigation: the case gives its value.</p>"
         f"<h2>The case</h2>{fields(case_rows)}{drag}"
-        "<p>The data: <a href='budget.csv'>budget.csv</a>, <a href='budget.json'>budget.json</a>; "
-        "the transfer: <a href='transfer/report.html'>transfer/report.html</a>.</p>"
+        "<p>The data: <a href='budget.csv'>budget.csv</a>, <a href='budget.json'>budget.json</a>. "
+        "The report of the transfer: <a href='transfer/report.html'>transfer/report.html</a>.</p>"
         f"<footer>luneor {luneor.__version__}, lunorbit {lunorbit.__version__}.</footer>"
     )
     lede = (
-        f"The propellant and the time of {t.case.name}, line by line with the case's margins "
-        "(none assumed)."
+        f"The propellant and the duration of {t.case.name}, line by line. The margins are those of "
+        "the case: luneor does not add other margins."
     )
     return page(c.name, lede, body)

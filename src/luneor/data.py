@@ -2,19 +2,25 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""The public data of the models: DE432s, the IERS tables, the Earth's orientation and EIGEN-5C of
-the Earth's full model (models/full.yaml) and of the built-in model's shadow; DE440 with its
-constants, the Moon's orientation and its gravity field of the Moon's (models/moon.yaml). Found in
-a workspace's data/ directory.
+"""Get the public data files of the models, and find the data directory.
 
-DE432s, which the example case's flight needs (the Sun, for the Earth's shadow), comes with the
-package and the repository (SHIPPED; THIRD_PARTY_NOTICES.md has its terms): `luneor init` copies it.
-The others are fetched from their publishers (`luneor init`, or scripts/fetch_data.py in a
-checkout) by lunorbit's catalogue (lunorbit.data: where each is published, its second address where
-there is one, its SHA-256); a file that is not to be had is left out and the rest are still fetched.
+The models in `models/` use these files:
 
-The fixed files are checked by their SHA-256. The IERS EOP file (finals2000A.all) changes daily and
-has no fixed hash; its predictions reach about a year ahead.
+- The model of the Earth, `models/full.yaml`: the ephemeris DE432s, the IERS tables, the Earth
+  orientation and the gravity field EIGEN-5C.
+- The model of the Moon, `models/moon.yaml`: the ephemeris DE440 with its constants, the orientation
+  of the Moon and its gravity field.
+- The built-in model with eclipses: the ephemeris DE432s.
+
+DE432s comes with luneor. `luneor init` copies it to the directory `data/` of a workspace, and gets
+the other files from their publishers. In a checkout of the repository, `python3
+scripts/fetch_data.py` gets them.
+
+Notes:
+    - luneor uses the SHA-256 of each file to make sure that the file is correct.
+    - The file with the Earth orientation, `finals2000A.all`, changes each day, so it has no fixed
+      SHA-256. Its predictions end approximately one year after the date of the file.
+    - If a publisher does not answer, luneor continues with the other files.
 """
 
 from __future__ import annotations
@@ -42,8 +48,11 @@ SHIPPED = ("de432s.bsp",)
 
 
 def examples() -> Path:
-    """The folder of the example cases/, models/ and data/: a checkout's own (its package may hold
-    copies from a wheel's build), or the installed package's."""
+    """Return the directory that contains the examples `cases/`, `models/` and `data/`.
+
+    It is the checkout of the repository, if luneor runs from one. If not, it is the directory in
+    the installed package.
+    """
     root = CHECKOUT.parent
     return root if (root / "pyproject.toml").is_file() else PACKAGED
 
@@ -52,11 +61,26 @@ def examples() -> Path:
 FILES = tuple(f for f in public.FILES if {"earth", "moon", "de432s"} & set(f.sets))
 #: How old the EOP file may be before it is fetched again.
 EOP_AGE_DAYS = 7.0
+#: What an error says where a model's data file is not there.
+HOW_TO_FETCH = (
+    "To get the data files of the models, run 'luneor init' in the workspace, or "
+    "'python3 scripts/fetch_data.py' in a checkout."
+)
 
 
 def fetch_file(into: Path, file: public.DataFile, refresh: bool, local: Path | None) -> str:
-    """Puts one file into the directory `into` and says how: "present", "fetched", or "copied from"
-    the directory `local` where a fixed file is there."""
+    """Put one data file into a directory.
+
+    Arguments:
+        into: The directory.
+        file: The entry of the file in the catalogue `lunorbit.data.FILES`.
+        refresh: With `True`, the function gets a file without a fixed SHA-256 again.
+        local: A directory that can contain the file. The function copies the file from there, if it
+            is there and is correct.
+
+    Returns:
+        What the function did: `"present"`, `"fetched"`, or `"copied from"` with the directory.
+    """
     only = (file.name,)
     there = local is not None and not public.missing(local, (), names=only)
     if file.sha256 is not None and there and public.missing(into, (), names=only):
@@ -71,14 +95,28 @@ def fetch_file(into: Path, file: public.DataFile, refresh: bool, local: Path | N
 
 
 def copy_shipped(into: Path) -> list[str]:
-    """Copies the data files that come with the package (SHIPPED) into the directory `into`, made
-    where it is not there; a file already there with its SHA-256 is kept. The names copied."""
+    """Copy the data files that come with luneor into a directory.
+
+    The function does not copy a file that is already there and is correct.
+
+    Arguments:
+        into: The directory. The function makes it if it does not exist.
+
+    Returns:
+        The names of the files that the function copied.
+
+    Raises:
+        RuntimeError: The installed package does not contain the file.
+    """
     source = examples() / "data"
     into.mkdir(parents=True, exist_ok=True)
     copied = public.missing(into, (), names=SHIPPED)
     for name in copied:
         if public.missing(source, (), names=(name,)):
-            raise RuntimeError(f"{name}: the package's copy is not in {source}")
+            raise RuntimeError(
+                f"{name}: this file comes with luneor, but {source} does not contain a correct "
+                "copy. Install luneor again."
+            )
         shutil.copyfile(source / name, into / name)
     return copied
 
@@ -89,11 +127,34 @@ def fetch(
     local: Path | None = None,
     failures: list[str] | None = None,
 ) -> Iterator[str]:
-    """Fetches what is missing into the directory `into` (made where it is not there), a line of
-    report a file: the fixed files from `local` (a directory that may hold them) or from their
-    publishers, the EOP file when a week old or on `refresh`. With a list `failures`, a file that
-    cannot be fetched is named in it and the others are still fetched; without one the first
-    failure is raised."""
+    """Get the data files of the models that are not in a directory.
+
+    The function is a generator. It gets each file when you read the next line.
+
+    Arguments:
+        into: The directory. The function makes it if it does not exist.
+        refresh: With `True`, the function gets the file with the Earth orientation again. With
+            `False`, it gets this file again if it is more than one week old.
+        local: A directory that can contain the files. The function copies a file from there, if it
+            is there and is correct.
+        failures: A list for the names of the files that the function did not get. The function then
+            continues with the other files.
+
+    Returns:
+        One line of text for each file, with its name and what the function did.
+
+    Raises:
+        lunorbit.Error: The function did not get a file, and `failures` is `None`.
+
+    Example:
+        from pathlib import Path
+
+        from luneor import data
+
+        missing = []
+        for line in data.fetch(Path("data"), failures=missing):
+            print(line)
+    """
     into.mkdir(parents=True, exist_ok=True)
     for file in FILES:
         try:
@@ -106,8 +167,14 @@ def fetch(
 
 
 def directory() -> Path:
-    """The data directory: the environment's (LUNEOR_DATA), else data/ under the current
-    directory where that is one (a workspace), else a checkout's."""
+    """Return the data directory.
+
+    It is the first of these:
+
+    - the directory in the environment variable `LUNEOR_DATA`, if the variable has a value
+    - the directory `data/` in the current directory, if it exists
+    - the directory `data/` of the checkout of the repository.
+    """
     named = os.environ.get(ENVIRONMENT)
     if named:
         return Path(named)
@@ -116,7 +183,13 @@ def directory() -> Path:
 
 
 def use_workspace(workspace: Path) -> None:
-    """Names the workspace's data/ as the data directory for this process, where it is there and
-    the environment names none."""
+    """Use the directory `data/` of a workspace as the data directory of this process.
+
+    The function changes nothing if the workspace has no directory `data/`, or if the environment
+    variable `LUNEOR_DATA` has a value.
+
+    Arguments:
+        workspace: The directory of the workspace.
+    """
     if (workspace / "data").is_dir():
         os.environ.setdefault(ENVIRONMENT, str((workspace / "data").resolve()))

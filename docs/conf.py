@@ -15,6 +15,7 @@ things are done in the build alone:
 The Python pages (docs/api/) import the package from src/, with lunorbit as installed: the
 docstrings and signatures are the source's own."""
 
+import inspect
 import os
 import pathlib
 import re
@@ -89,11 +90,71 @@ def _escaped(text: str) -> str:
     return "".join(parts)
 
 
+_SECTION = re.compile(r"^(Arguments|Attributes|Returns|Raises|Example|Notes):$")
+_ENTRY = re.compile(r"^(\*{0,2}[\w.]+(?:, \*{0,2}[\w.]+)*): (.*)$")
+_YAML = re.compile(r"^[\w-]+:( |$)")
+
+
+def _entries(lines: list[str]) -> list[str]:
+    """The entries `name: text` of a section as a list. An entry can have a list of its own, in
+    lines that start with "- " below it."""
+    out = []  # (the indentation of the item, its names, its text)
+    for line in lines:
+        text = line.strip()
+        if not text:
+            continue
+        m = _ENTRY.match(text) if not line.startswith(" ") else None
+        if m:
+            names = ", ".join(_literal(n) for n in m.group(1).split(", "))
+            out.append((0, f"{names}: ", m.group(2)))
+        elif text.startswith("- "):
+            out.append((2, "", text[2:]))
+        else:
+            indent, names, before = out.pop() if out else (0, "", "")
+            out.append((indent, names, f"{before} {text}".strip()))
+    rows, last = [], 0
+    for indent, names, text in out:
+        if indent != last:  # a list in a list stands between blank lines
+            rows.append("")
+        rows.append(" " * indent + "- " + names + _escaped(text))
+        last = indent
+    return [*rows, ""]
+
+
 def _docstring(app, what, name, obj, options, lines: list) -> None:
-    """A docstring written as plain text for help(), as reStructuredText. Between blank lines: a
-    group indented as a whole is code; lines that start with "- " are a list; a line with its
-    indented continuation is an entry, and a group that has one a list of entries; anything else is
-    a paragraph."""
+    """A docstring as reStructuredText: the text, then the sections Arguments, Attributes, Returns,
+    Raises, Example and Notes, each with its lines indented."""
+    out, body, section = [], [], None
+
+    def flush() -> None:
+        rows = inspect.cleandoc("\n" + "\n".join(body)).split("\n") if section else body
+        if section:
+            out.extend([f"**{section}**", ""])
+        if section in ("Arguments", "Attributes", "Raises"):
+            out.extend(_entries(rows))
+        elif section == "Example":  # a part of a case file, or Python
+            language = "yaml" if _YAML.match(rows[0]) else "python"
+            out.extend([f".. code-block:: {language}", ""])
+            out.extend([*(f"    {row}".rstrip() for row in rows), ""])
+        else:
+            out.extend(_prose(rows))
+
+    for line in lines:
+        m = _SECTION.match(line)
+        if m or (section and line.strip() and not line.startswith(" ")):
+            flush()
+            body, section = [], m.group(1) if m else None
+            if m:
+                continue
+        body.append(line)
+    flush()
+    lines[:] = out
+
+
+def _prose(lines: list[str]) -> list[str]:
+    """Plain text as reStructuredText. Between blank lines: a group indented as a whole is code;
+    lines that start with "- " are a list; a line with its indented continuation is an entry, and a
+    group that has one a list of entries; anything else is a paragraph."""
     groups, group = [], []
     for line in [*lines, ""]:
         if line.strip():
@@ -125,7 +186,7 @@ def _docstring(app, what, name, obj, options, lines: list) -> None:
             out += [f"- {_escaped(' '.join(entry))}" for entry in entries] + [""]
         else:
             out += [_escaped(" ".join(line.strip() for line in group)), ""]
-    lines[:] = out
+    return out
 
 
 _PAGES = {

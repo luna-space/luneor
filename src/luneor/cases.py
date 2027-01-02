@@ -2,14 +2,27 @@
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 # copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
-"""Case files: YAML in block style (the workspace's convention), every value checked as it is read.
+"""Read and write case files.
 
-A case file is a mapping with a `kind` (what it describes, such as `design`) and sections. Values
-with a dimension carry their unit, as in lunorbit's own files: `altitude: 500 km`, `thrust: 15 mN`
-(lunorbit's unit grammar). Each kind's keys are declared once, in `tables` (lunorbit's `config`
-tables): `load` parses a file, `read` reads it by its kind's table with lunorbit's parser (block
-style only, every error found at once, each located by line and column, a misspelt key refused with
-"did you mean"), and the kind's reader then checks what spans several keys (`fail` for its errors).
+A case file is a YAML file in block style. It contains a `kind`, for example `design`, and sections
+with keys. A value with a dimension contains its unit: `altitude: 500 km`, `thrust: 15 mN`.
+
+To read a case, use the function of its module, for example `luneor.design.read_case`. The functions
+here are for a tool of your own:
+
+- `load` reads a file, and `parse` reads a text. They return a `Document`.
+- `read` reads the values of a document with a table from `luneor.tables`. It finds all the errors
+  in the file at the same time.
+- `dump` writes a case as text. `blank` writes an empty case.
+
+Example:
+    from luneor import cases, design, tables
+
+    document = cases.load("cases/gto-geo.yaml")
+    values = cases.read(document, tables.DESIGN_CASE)
+    print(values["spacecraft"]["thrust"])  # [mN]
+
+    case = design.case_of(document)
 """
 
 from __future__ import annotations
@@ -26,9 +39,19 @@ from lunorbit import config
 
 
 class CaseError(ValueError):
-    """A case file that cannot be read: the file and the places in it are in the message, one error
-    a line; `errors` has each one located (lunorbit's `config.Located`: its path, line and
-    column)."""
+    """luneor cannot read a case file.
+
+    The message has one line for each error. Each line gives the place of the error and what is not
+    correct.
+
+    Arguments:
+        message: The message.
+        errors: The errors with their places.
+
+    Attributes:
+        errors: The errors. Each is a `lunorbit.config.Located` with the path of the key, the line
+            and the column.
+    """
 
     def __init__(self, message: str, errors: Sequence[config.Located] = ()) -> None:
         super().__init__(message)
@@ -37,8 +60,15 @@ class CaseError(ValueError):
 
 @dataclass(frozen=True)
 class Document:
-    """A parsed case file: its path, its SHA-256, its top-level mapping and, where it was read
-    from a file, its text (whose lines the errors name)."""
+    """A parsed case file.
+
+    Attributes:
+        path: The path of the file.
+        sha256: The SHA-256 of the text.
+        data: The contents of the file as a dictionary.
+        text: The text of the file. It is `None` if the case does not come from a text. Then the
+            errors do not contain lines and columns.
+    """
 
     path: Path
     sha256: str
@@ -47,22 +77,35 @@ class Document:
 
     @property
     def kind(self) -> str:
+        """The kind of the case file, for example `"design"`."""
         kind = self.data.get("kind")
         if not isinstance(kind, str):
             raise CaseError(
-                f"{self.path}: missing key 'kind' (what the file describes: design, ...)"
+                f"{self.path}: the key 'kind' is missing, or its value is not a text. It gives the "
+                "type of the case, for example 'kind: design'."
             )
         return kind
 
 
 def beside(document: Document, path: str | Path) -> Path:
-    """A path a case names, which starts at the case file's folder. Worked out on the names alone:
-    the folder of a case being written is not there yet."""
+    """Return the path of a file that a case names. The path is relative to the directory of the
+    case file.
+    """
     return Path(os.path.normpath(document.path.parent / path))
 
 
 def load(path: str | Path) -> Document:
-    """Parses a case file: a mapping (its block style is checked when it is read, `read`)."""
+    """Read a case file.
+
+    The function finds errors in the YAML syntax only. `read` finds the errors in the keys and the
+    values.
+
+    Arguments:
+        path: The path of the file.
+
+    Raises:
+        CaseError: luneor cannot open the file, or the file is not a YAML mapping.
+    """
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
@@ -72,22 +115,40 @@ def load(path: str | Path) -> Document:
 
 
 def parse(text: str, path: str | Path) -> Document:
-    """A case file's text parsed, as if read from `path` (where its messages point and its paths
-    start): what `load` does with a file, for a text that is not written yet."""
+    """Read the text of a case file.
+
+    Arguments:
+        text: The text.
+        path: The path of the file to which the text belongs. The file does not have to exist.
+            luneor uses the path in the messages, and as the start of relative paths.
+
+    Raises:
+        CaseError: The text is not a YAML mapping.
+    """
     path = Path(path)
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
-        raise CaseError(f"{path}: not YAML: {e}") from e
+        raise CaseError(f"{path}: the file is not correct YAML: {e}") from e
     if not isinstance(data, dict):
-        raise CaseError(f"{path}: a case file is a mapping of sections")
+        raise CaseError(f"{path}: a case file must be a mapping of sections.")
     return Document(path, hashlib.sha256(text.encode()).hexdigest(), data, text)
 
 
 def read(document: Document, table: config.Table | Mapping[str, config.Table]) -> config.Values:
-    """The document read by its kind's table (or by the table of its `kind`): the file's text where
-    it has one (the errors name its lines), else its data (a sweep's point, a form's values: the
-    errors name their keys alone)."""
+    """Read the values of a document with the table of its kind.
+
+    Arguments:
+        document: The document.
+        table: The table from `luneor.tables`, or a dictionary with a table for each kind.
+
+    Returns:
+        The values, in the units of the table. `values["start"]["altitude"]` is the altitude [km].
+
+    Raises:
+        CaseError: The document has one or more errors. The message gives the line and the column of
+            each error.
+    """
     source = document.text if document.text is not None else document.data
     try:
         return config.read(source, table, document.path)
@@ -96,8 +157,16 @@ def read(document: Document, table: config.Table | Mapping[str, config.Table]) -
 
 
 def fail(values: config.Values, key: str | None, message: str) -> CaseError:
-    """An error of a kind's own check, located at the key's value (the section's where it is left
-    out): `raise cases.fail(section, "apogee_altitude", "...")`."""
+    """Return the error for a value that does not agree with a different value.
+
+    Arguments:
+        values: The section that contains the key.
+        key: The key. `None` is the full section.
+        message: What is not correct.
+
+    Example:
+        raise cases.fail(section, "apogee_altitude", "the value is less than the perigee altitude")
+    """
     e = values.error(key, message)
     return CaseError(str(e), e.errors)
 
@@ -105,8 +174,16 @@ def fail(values: config.Values, key: str | None, message: str) -> CaseError:
 def refuse_renamed(
     document: Document, renamed: Mapping[str, tuple[str, str]], sections: Iterable[str]
 ) -> None:
-    """Refuses keys of an older form in the sections named, showing each one's new line: `renamed`
-    maps the old key to its new name and unit ("" for none)."""
+    """Raise an error if a case has keys from an old version of the file format.
+
+    Arguments:
+        document: The document.
+        renamed: For each old key, the new key and the unit. The unit can be an empty text.
+        sections: The names of the sections to examine.
+
+    Raises:
+        CaseError: A section has an old key. The message gives the correct line.
+    """
     for name in sections:
         section = document.data.get(name)
         if not isinstance(section, dict):
@@ -115,17 +192,23 @@ def refuse_renamed(
         for key, (new, unit) in renamed.items():
             if key in section:
                 value = f"{section[key]} {unit}".rstrip()
-                hints.append(f"'{key}: {section[key]}' is now '{new}: {value}'")
+                hints.append(f"'{new}: {value}' in place of '{key}: {section[key]}'")
         if hints:
             raise CaseError(
-                f"{document.path}: {name}: units go in the values now: " + "; ".join(hints)
+                f"{document.path}: {name}: the unit must be in the value, not in the key. Write "
+                + ", and ".join(hints)
             )
 
 
 def ordered(data: Any, table: config.Table) -> Any:
-    """A case's data with its keys in its table's order (`kind` first, each section's keys by its
-    own table), any key the table does not know after them (for the reader to refuse): the order
-    a file written from a form has."""
+    """Return the data of a case with the keys in the sequence of the table.
+
+    `kind` is the first key. Keys that are not in the table are at the end.
+
+    Arguments:
+        data: The data of the case.
+        table: The table of its kind.
+    """
     if not isinstance(data, dict):
         return data
     out: dict[str, Any] = {}
@@ -148,10 +231,18 @@ def ordered(data: Any, table: config.Table) -> Any:
 def differences(
     cases: Sequence[dict[str, Any]], table: config.Table | None
 ) -> list[tuple[str, tuple[str | None, ...]]]:
-    """What differs between cases of one kind: each key whose values are not all the same, by its
-    path (`objective.duration`), with each case's value as its file writes it. A key left out says
-    its default, marked so, and nothing where it has none or its section is not there. The names
-    are not compared."""
+    """Return the keys that have different values in some cases of one kind.
+
+    Arguments:
+        cases: The data of each case.
+        table: The table of their kind, or `None`.
+
+    Returns:
+        For each key with a difference, its path and its value in each case. An example of a path is
+        `objective.duration`. If a case does not contain the key, the value is the default, with the
+        word "(default)". It is `None` if there is no default, or if the case does not contain the
+        section. The function does not compare the names of the cases.
+    """
     described = config.tables(table) if table is not None else {"root": None, "types": {}}
     found = _differences(list(cases), described["root"], described["types"], "")
     return [(path, values) for path, values in found if path not in ("kind", "name")]
@@ -228,7 +319,11 @@ _BlockDumper.add_representer(
 
 
 def dump(data: dict[str, Any]) -> str:
-    """A case's mapping as the text of a case file: block style, the keys in their order."""
+    """Return the text of a case file from the data of a case.
+
+    Arguments:
+        data: The data of the case. The text has the keys in the same sequence.
+    """
     return yaml.dump(
         _empty(data),
         Dumper=_BlockDumper,
@@ -239,9 +334,18 @@ def dump(data: dict[str, Any]) -> str:
 
 
 def blank(table: config.Table, kind: str | None = None) -> str:
-    """The text of a file from nothing: its `kind` and its table's required keys alone, each left
-    empty (a section's with its own required keys, a list of sections' with one such item): a
-    file that does not read until they are given."""
+    """Return the text of a case file with only the necessary keys, without values.
+
+    If there is more than one way to give a value, the text contains the first way. You must write
+    the values before luneor can read the file.
+
+    Arguments:
+        table: The table of the kind, from `luneor.tables`.
+        kind: The kind, for the first line of the text.
+
+    Example:
+        print(cases.blank(tables.DESIGN_CASE, "design"))
+    """
 
     def required(t: config.Table) -> dict[str, Any]:
         # Of values given one of a few ways, the first way's keys.
@@ -264,8 +368,16 @@ def blank(table: config.Table, kind: str | None = None) -> str:
 
 
 def document_of(data: dict[str, Any], path: str | Path) -> Document:
-    """A case given as data (a form's), as if read from a file at `path` (where its messages
-    point, and its relative paths start)."""
+    """Return a document from the data of a case.
+
+    Arguments:
+        data: The data, with the values as a case file has them: `"500 km"`.
+        path: The path of the file to which the data belong. The file does not have to exist. luneor
+            uses the path in the messages, and as the start of relative paths.
+
+    Raises:
+        CaseError: `data` is not a dictionary.
+    """
     if not isinstance(data, dict):
-        raise CaseError(f"{path}: a case file is a mapping of sections")
+        raise CaseError(f"{path}: a case file must be a mapping of sections.")
     return Document(Path(path), hashlib.sha256(dump(data).encode()).hexdigest(), data)

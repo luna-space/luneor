@@ -1,6 +1,6 @@
 # `luneor.data`
 
-[Getting started](../guide/getting-started.md) says which files there are.
+The guide lists the data files: [Getting started](../guide/getting-started.md).
 
 ```{eval-rst}
 .. automodule:: luneor.data

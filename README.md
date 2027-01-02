@@ -1,45 +1,66 @@
 # luneor
 
-Low-thrust transfers of many revolutions, designed in about a second: electric orbit raising from a
-launcher's orbit to an operational one, a GTO to GEO, a plane change, a spiral down about the Moon.
-luneor ("luna electric orbit raising") is Luna Space's design tool for them, a Python package and a
-command line on lunorbit, Luna Space's flight dynamics library, which holds the mathematics.
+luneor designs low-thrust transfers between two orbits. Such a transfer has many revolutions, and the spacecraft uses
+an electric engine. For example, luneor can design these transfers:
 
-- **The design.** The transfer between two orbits, circular or eccentric, about the Earth or the
-  Moon, at the least time or at the least propellant for a given time: its duration, Δv and
-  propellant, the orbit's evolution and the thrust law that flies it. Averaged dynamics (J2, J3,
-  drag, the Sun and the Moon), collocation with exact derivatives, solved by
-  [LUNOPT](https://github.com/luna-space/lunopt)'s sparse SQP.
-- **Operations in the design.** The thrust on for a share of each revolution, the engine off in
-  eclipses, the thrust's line kept off the Sun's, path constraints on the orbit along the way, a
-  target plane that drifts with J2, ends that are given, free or in a range.
-- **Flown.** The law flown in a model's full dynamics (a gravity field, drag, radiation pressure,
-  third bodies), and the transfer solved again there by multiple shooting.
-- **The attitude.** The body's attitude along the transfer within its rate and acceleration limits,
-  after the design or together with it.
-- **Sweeps and budgets.** A case over a grid of its values; the propellant and the time line by
-  line with their margins.
-- **Files in, files out.** A case is a YAML file whose values carry their units, checked whole as it
-  is read; the results are JSON, CSV and a report that reads offline.
+- from a GTO to GEO
+- between two orbits with different planes
+- a spiral down to a low orbit about the Moon.
+
+A design usually takes about one second.
+
+luneor is a command line and a Python package. The name means "luna electric orbit raising". It uses
+[lunorbit](https://github.com/luna-space/lunorbit), our flight dynamics library, for all calculations.
+
+Documentation: [luneor.readthedocs.io](https://luneor.readthedocs.io)
+
+## Features
+
+- **Design a transfer.** luneor finds the transfer with the least time, or with the least propellant for a given
+  duration. The two orbits can be circular or eccentric, about the Earth or the Moon. The result is the duration, the
+  Δv, the propellant, the history of the orbit and the thrust law.
+- **Include the operations.** The engine can be off for a part of each revolution and in eclipses. You can keep the
+  thrust away from the direction of the Sun, and set limits for the orbit during the transfer. A value of the two
+  orbits can be given, free or in a range.
+- **Propagate the thrust law.** luneor propagates the spacecraft with the thrust law in a complete model. The model
+  can include the gravity field, drag, solar radiation pressure, the Sun and the Moon. luneor can also solve the
+  transfer again in this model.
+- **Calculate the attitude.** luneor finds an attitude that follows the thrust law within the limits of the spacecraft
+  for the turn rate and the angular acceleration.
+- **Compare designs.** A sweep solves one case for many values. A budget lists the propellant and the time of each
+  part of the mission, with margins.
+- **Use files.** A case is a YAML file, and its values have units. The results are JSON files, CSV files and an HTML
+  report.
+
+luneor uses averaged dynamics, which describe the mean change of the orbit during each revolution. They include J2,
+J3, drag, the Sun and the Moon. A collocation method with exact derivatives makes an optimisation problem from them.
+[LUNOPT](https://github.com/luna-space/lunopt), our sparse SQP solver, solves this problem.
+
+## Example
+
+The example case is a geostationary satellite. It raises itself from its transfer orbit with its electric engine:
 
 ```bash
-luneor init work && cd work        # the example case, the models and their public data
-luneor design cases/gto-geo.yaml   # a geostationary satellite raising itself from its transfer orbit
+luneor init work && cd work        # make a folder with the example case, the models and their data
+luneor design cases/gto-geo.yaml   # design the transfer
 ```
 
 ```
-GTO to GEO: 81.026 days, Δv 2173.018 m/s, propellant 129.329 kg, 115.3 revolutions; the engine off
-in eclipses; a 24396.1 -> 42164.1 km, e 0.7283 -> 0.0000, i 6.000 -> 0.000 deg; converged in 11
-iterations on 45 intervals
-flown in point mass and J2 with the Earth's shadow (built in): 114 revolutions; the last against
-the design a +2438.2 m, e +4.83e-04, i +7.81e-03 deg; the orbit reached against the target
-a +104967.5 m, e +1.57e-03, i +8.59e-03 deg; the engine off in the shadow by its own switch, on
-96.6% of the time
+GTO to GEO: 81.026 days, Δv 2173.018 m/s, propellant 129.329 kg, 115.3 revolutions.
+Start orbit: a 24396.1 km, e 0.7283, i 6.000 deg.
+End orbit: a 42164.1 km, e 0.0000, i 0.000 deg.
+The engine is off in eclipses.
+The solver converged in 11 iterations on 45 intervals.
+
+Propagation in point mass and J2 with the Earth's shadow (built in): 114 revolutions.
+The last revolution minus the design: a +2438.2 m, e +4.83e-04, i +7.81e-03 deg.
+The end orbit minus the target: a +104967.5 m, e +1.57e-03, i +8.59e-03 deg.
+The engine is off in the shadow. It is on for 96.6% of the time.
 results: results/gto-geo/ (report.html, transfer.json, history.csv, law.csv, iterations.csv,
 thrust.csv, flight.csv)
 ```
 
-The same design from Python:
+The same design in Python:
 
 ```python
 from luneor import design
@@ -54,52 +75,56 @@ transfer = design.solve(case)
 print(transfer.summary())
 ```
 
-## Install
+## Install luneor
 
-Python 3.12 or later on Linux x86_64 (glibc 2.34 or later), as lunorbit's wheel.
+You must have Linux on x86-64 (glibc 2.34 or later) and Python 3.12 or later.
 
 ```bash
-uv tool install luneor                    # or: pip install luneor, in a venv
+uv tool install luneor                    # the command line
+pip install luneor                        # the command line and the Python package, in a virtual environment
 ```
 
-lunorbit comes with it, from PyPI. Its wheel is the build with CUDA 13: the collocation's points can
-be computed on a GPU (`settings.device: gpu` in a case) where the machine has an NVIDIA driver for
-CUDA 13 (580 or later), and everything runs on the processor's threads where it has none.
+This also installs lunorbit. luneor can use an NVIDIA GPU for a part of the calculation. For this, you must have a
+driver for CUDA 13 (version 580 or later), and `settings.device: gpu` in the case file. luneor does not need a GPU.
 
-## Use
+## Commands
 
 ```bash
-luneor --version                          # this package's and lunorbit's versions
-luneor init [DIR]                         # a workspace: the example case, the models, their public data
-luneor check CASE...                      # reads case files and reports what is wrong in them
-luneor design cases/gto-geo.yaml          # a transfer, its report in results/gto-geo/
-luneor sweep cases/gto-geo-sweep.yaml     # the design over a grid of its values
-luneor budget cases/gto-geo-budget.yaml   # the propellant and the time, line by line
-luneor schema design -o design.schema.json   # a kind's JSON Schema, for an editor's checks
+luneor --version                          # show the versions of luneor and lunorbit
+luneor init [DIR]                         # make a folder with the example case, the models and their data
+luneor check CASE...                      # read case files, and show their errors
+luneor design cases/gto-geo.yaml          # design a transfer
+luneor sweep cases/gto-geo-sweep.yaml     # design a transfer for many values
+luneor budget cases/gto-geo-budget.yaml   # calculate the propellant and the time of each part of the mission
+luneor schema design -o design.schema.json   # write the JSON Schema of a case file for your editor
 ```
 
-The guide is in [docs/guide/](https://github.com/luna-space/luneor/tree/main/docs/guide):
-[getting started](https://github.com/luna-space/luneor/blob/main/docs/guide/getting-started.md),
-[designing a transfer](https://github.com/luna-space/luneor/blob/main/docs/guide/design.md) (the case
-file key by key, the law flown, the transfer solved again, the attitude, about the Moon, how it works
-and its limits) and
-[sweeps and budgets](https://github.com/luna-space/luneor/blob/main/docs/guide/sweeps-and-budgets.md).
+## Documentation
 
-## In a checkout
+| Page | Content |
+|---|---|
+| [Getting started](https://github.com/luna-space/luneor/blob/main/docs/guide/getting-started.md) | Install luneor, get the data, write a case file, read the results |
+| [Design a transfer](https://github.com/luna-space/luneor/blob/main/docs/guide/design.md) | The case file, the propagation, the attitude, transfers about the Moon, the method and its limits |
+| [Sweeps and budgets](https://github.com/luna-space/luneor/blob/main/docs/guide/sweeps-and-budgets.md) | Many designs in one command, and the budget of a mission |
+| [Reference](https://github.com/luna-space/luneor/blob/main/docs/reference/README.md) | All keys of the case files, and all options of the commands |
+| [Python interface](https://github.com/luna-space/luneor/blob/main/docs/api/README.md) | The Python classes and functions |
+
+## Build and test
 
 ```bash
-bash scripts/check.sh                     # the gate: makes .venv, then the licence notices, ruff and the tests
-python3 scripts/fetch_data.py             # the models' other public data into data/ (the tests in the full model and about the Moon need them)
-bash scripts/build_wheel.sh               # the wheel, checked in a fresh venv
+bash scripts/check.sh                     # make .venv, then check the licence notices, the style and the tests
+python3 scripts/fetch_data.py             # get the other public data of the models, which some tests need
+bash scripts/build_wheel.sh               # build the wheel, and test it in a new environment
 ```
 
 ## Licence
 
-luneor is under the [Mozilla Public License 2.0](https://github.com/luna-space/luneor/blob/main/LICENSE).
-What it uses, the ephemeris that comes with it (JPL's DE432s, as NAIF distributes it) and the public
-data its example models name are in
-[THIRD_PARTY_NOTICES.md](https://github.com/luna-space/luneor/blob/main/THIRD_PARTY_NOTICES.md).
-Contributions: [CONTRIBUTING.md](https://github.com/luna-space/luneor/blob/main/CONTRIBUTING.md).
-Security: [SECURITY.md](https://github.com/luna-space/luneor/blob/main/SECURITY.md).
+luneor has the [Mozilla Public License 2.0](https://github.com/luna-space/luneor/blob/main/LICENSE).
+[THIRD_PARTY_NOTICES.md](https://github.com/luna-space/luneor/blob/main/THIRD_PARTY_NOTICES.md) lists the software and
+the data of other organisations that luneor uses. One of them is the ephemeris DE432s from JPL, which is in the
+package.
+
+Read [CONTRIBUTING.md](https://github.com/luna-space/luneor/blob/main/CONTRIBUTING.md) before you contribute. To
+report a security problem, read [SECURITY.md](https://github.com/luna-space/luneor/blob/main/SECURITY.md).
 
 Copyright Luna Space Ltd.

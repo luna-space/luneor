@@ -71,11 +71,11 @@ def test_the_case_section(tmp_path):
                 "operations:\n  eclipses: thrust\n",
                 "operations:\n  eclipses: thrust\n  thrust_fraction: 80 %\n  coasts: effectivity\n",
             ),
-            "coasts at the nodes alone",
+            "only coasts at the nodes",
         ),
         (
             ("settings:\n", "objective:\n  minimise: propellant\n  duration: 5 d\nsettings:\n"),
-            "the fastest transfer alone",
+            "only the fastest transfer",
         ),
     ],
     ids=["effectivity", "least propellant"],
@@ -102,7 +102,7 @@ def test_a_small_raise_solved_again(tmp_path):
     assert r.stages == 2 and r.segments >= 3
     assert len(heard) == len(r.history) > 0
     assert abs(r.arrival.a_km - 6938.137) < 0.2
-    assert "solved again in point mass and J2 (built in)" in r.summary()
+    assert "Solution in point mass and J2 (built in)" in r.summary()
     out = transfer.write(tmp_path / "out", None, None, r)
     content = json.loads((out / "transfer.json").read_text())
     assert content["resolved"]["met"] and content["resolved"]["stages"] == 2
@@ -129,11 +129,11 @@ def test_a_small_raise_with_eclipses_solved_again(tmp_path):
     flow = 15e-6 / (9.80665e-3 * 1500.0)  # kg/s
     on = r.on_share * r.duration_days * 86400.0
     assert r.propellant_kg == pytest.approx(flow * on, abs=1e-5)  # the defects' tolerance
-    assert "the engine on" in r.summary()
+    assert "The engine is on for" in r.summary()
     f = flown.fly(transfer)
     assert f.switch == "engine" and 0.5 < f.on_days / f.t_end_days() < 0.9
     assert f.end_mass_kg == pytest.approx(150.0 - flow * f.on_days * 86400.0, abs=1e-9)
-    assert "by its own switch" in f.summary()
+    assert "The engine is off in the shadow" in f.summary()
 
 
 def test_the_command_line(tmp_path, capsys):
@@ -141,7 +141,7 @@ def test_the_command_line(tmp_path, capsys):
     assert main(["design", str(write(tmp_path, SMALL)), "-o", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "solving again in the full dynamics (multiple shooting)" in printed
-    assert "solved again in point mass and J2 (built in) by multiple shooting" in printed
+    assert "Solution in point mass and J2 (built in), by multiple shooting" in printed
     assert (out / "resolved_iterations.csv").is_file()
     # A case the shooting cannot take: the design written, the refusal said, exit 2 (coasts by
     # the effectivity: no data files needed, as on the CI's runner).
@@ -149,4 +149,4 @@ def test_the_command_line(tmp_path, capsys):
         "eclipses: thrust\n", "eclipses: thrust\n  thrust_fraction: 80 %\n  coasts: effectivity\n"
     )
     assert main(["design", str(write(tmp_path, refused)), "-o", str(tmp_path / "r2")]) == 2
-    assert "coasts at the nodes alone" in capsys.readouterr().err
+    assert "only coasts at the nodes" in capsys.readouterr().err

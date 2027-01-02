@@ -66,8 +66,8 @@ def test_the_profile(tmp_path):
     # Between the mesh's points +Z is within the mesh's cone, one and a half at most.
     assert s["midpoint_pointing_rad"] < 1.5 * lunorbit.transfer.mesh_cone(16)
     assert s["max_rate_deg_s"] <= 0.5 * (1 + 1e-9)
-    assert "attitude (profile, 0.5 deg/s, 0.01 deg/s^2)" in t.summary()
-    assert f"9 solves, {s['iterations']} iterations in all, all converged" in t.summary()
+    assert "Attitude (profile, 0.5 deg/s, 0.01 deg/s^2)" in t.summary()
+    assert f"9 solves and {s['iterations']} iterations. All converged." in t.summary()
     out = t.write(tmp_path / "out")
     data = json.loads((out / "attitude.json").read_text())
     assert data["option"] == "profile" and data["limits"]["rate_deg_s"] == pytest.approx(0.5)
@@ -143,7 +143,7 @@ def test_a_law_the_body_cannot_follow(tmp_path):
     assert asked is not None and 0.0 < asked.rate_deg_s < asked.reach_deg_s
     assert asked.reach_deg_s == pytest.approx(math.sqrt(2.0) * 0.5)  # the default 0.5 deg/s an axis
     assert not asked.coast and asked.duration_min > 0.0
-    assert t.attitude.summary()["refused"] == 0 and "at once" not in t.summary()
+    assert t.attitude.summary()["refused"] == 0 and "cannot follow" not in t.summary()
     # A body a hundredth as fast as that point's law turns: every point refused, none solved.
     slow = f"{text}  rate_limit: {0.01 * min(v.demand.rate_deg_s for v in solves):.3e} deg/s\n"
     r = design.fastest(design.case_of(cases.load(write(tmp_path, slow))))
@@ -153,9 +153,9 @@ def test_a_law_the_body_cannot_follow(tmp_path):
         assert (v.stop, v.iterations) == ("infeasible", 0)
         assert v.demand.rate_deg_s > 1.01 * v.demand.reach_deg_s
         assert v.line().endswith(f"infeasible: {v.demand.text()}")
-        assert "with the engine on, the body reaches" in v.demand.text()
+        assert "with the engine on, and the spacecraft can turn" in v.demand.text()
     assert r.attitude.summary()["refused"] == 3
-    assert "3 of them answered infeasible at once" in r.summary()
+    assert "At 3 points, the spacecraft cannot follow the thrust law" in r.summary()
     out = r.write(tmp_path / "out")
     data = json.loads((out / "attitude.json").read_text())
     assert data["summary"]["refused"] == 3
@@ -213,7 +213,7 @@ def test_the_coasts_in_the_profile(tmp_path):
     assert s["coasting_points"] >= 1 and s["pointing_rad"] < 1e-4
     shares = [q.coasting_share() for q in p.points]
     assert all(0.0 <= v < 0.5 for v in shares) and max(shares) > 0.05
-    assert f"({s['coasting_points']} points coast)" in t.summary()
+    assert f"In the coasts of {s['coasting_points']} points" in t.summary()
     out = t.write(tmp_path / "out")
     data = json.loads((out / "attitude.json").read_text())
     assert data["summary"]["coasting_points"] == s["coasting_points"]
