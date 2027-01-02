@@ -3,6 +3,10 @@
 What changed for a user of the package, the command line or the case files. Versions follow semantic versioning; before
 1.0.0 a minor version may change the interface.
 
+## Unreleased
+
+- On lunorbit 0.93.0.
+
 ## 0.1.4 (2027-01-01)
 
 - On lunorbit 0.89.0.

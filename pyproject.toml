@@ -15,7 +15,7 @@ license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "Luna Space Ltd.", email = "info@lunaspace.eu" }]
 # lunorbit's wheel is for CPython 3.12 and later on Linux x86_64 (one file, on Python's stable ABI).
 requires-python = ">=3.12"
-dependencies = ["lunorbit==0.89.0", "numpy>=2", "pyyaml>=6.0.3", "plotly>=7.1"]
+dependencies = ["lunorbit==0.93.0", "numpy>=2", "pyyaml>=6.0.3", "plotly>=7.1"]
 keywords = ["astrodynamics", "low thrust", "electric propulsion", "orbit raising", "trajectory optimisation"]
 classifiers = [
     "Development Status :: 4 - Beta",
