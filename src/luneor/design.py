@@ -2658,6 +2658,7 @@ def _attitude(
             device=s.device,
             first=log.attitudes,
             days=np.asarray(t.times, dtype=float) / 86400.0,
+            max_iterations=s.max_iterations,
         )
         log.end(bool(r.converged), bool(r.met), r.stop)
     except lunorbit.Error as e:

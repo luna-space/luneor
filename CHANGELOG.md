@@ -10,6 +10,9 @@ versions follow semantic versioning. Before version 1.0.0, a minor version can c
   [writing style of lunorbit](https://github.com/luna-space/lunorbit/blob/main/docs/writing-style.md).
 - `luneor design`, `luneor sweep` and `luneor budget` print their results with one sentence on each line. The methods
   `summary()` return the same text. The numbers did not change.
+- `luneor design` has the exit status 3 if the second solve (`flight.resolve`) does not reach the target. Before, the
+  status was 0.
+- The joint solve of the transfer and the attitude uses `settings.max_iterations`. Before, its limit was always 200.
 - The report lists all the forces of the design. Before, the row "Forces" always showed only J2.
 
 ## 0.1.4 (2027-01-01)

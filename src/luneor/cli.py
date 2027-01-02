@@ -177,7 +177,8 @@ def _design(path: str, out: str | None, quiet: bool = False, diagnose: bool = Fa
     if done.error is not None:
         print(f"error: {done.error}", file=sys.stderr)
         return 2
-    return 0 if transfer.converged and transfer.met else 3
+    reached = transfer.converged and transfer.met and (done.again is None or done.again.met)
+    return 0 if reached else 3
 
 
 def _sweep(path: str, out: str | None, processes: int | None) -> int:

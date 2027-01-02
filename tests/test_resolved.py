@@ -7,12 +7,13 @@ case's `flight.resolve`, a small raise on J2 against its
 design, the cases the shooting cannot take, the results and the command line."""
 
 import csv
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
-from luneor import cases, design, flown, resolved
+from luneor import cases, design, flown, resolved, run
 from luneor.cli import main
 from tests.helpers import needs_data
 
@@ -86,7 +87,7 @@ def test_what_the_shooting_cannot_take(tmp_path, change, reason):
     assert resolved.refusal(case) is not None and reason in resolved.refusal(case)
 
 
-def test_a_small_raise_solved_again(tmp_path):
+def test_a_small_raise_solved_again(tmp_path, monkeypatch):
     """500 km to 560 km on J2: the full dynamics' transfer meets the target within minutes of the
     design's duration, its law's nodes near the design's; the results written."""
     case = case_of(tmp_path, SMALL)
@@ -106,6 +107,18 @@ def test_a_small_raise_solved_again(tmp_path):
     out = transfer.write(tmp_path / "out", None, None, r)
     content = json.loads((out / "transfer.json").read_text())
     assert content["resolved"]["met"] and content["resolved"]["stages"] == 2
+    # The command's exit status: 3 where this solve misses the target, though the design reaches it.
+    for met, status in ((True, 0), (False, 3)):
+        done = run.Outcome(transfer, None, dataclasses.replace(r, met=met))
+        monkeypatch.setattr(run, "carry_out", lambda *_, _done=done, **__: _done)
+        command = [
+            "design",
+            str(tmp_path / "case.yaml"),
+            "--quiet",
+            "--out",
+            str(tmp_path / "again"),
+        ]
+        assert main(command) == status
     with (out / "resolved_iterations.csv").open() as f:
         rows = list(csv.reader(f))
     assert rows[0] == list(resolved.Resolved.COLUMNS) and len(rows) == len(r.history) + 1

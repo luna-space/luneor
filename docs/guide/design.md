@@ -74,8 +74,9 @@ Then open `results/gto-geo/report.html` in a browser. The report shows the numbe
 during the transfer, the thrust law and the propagation. You can read it without a network. [The files of the
 results](#the-files-of-the-results) describes the other files.
 
-The exit status is 0 if the design converged and reaches the target. It is 3 if the design does not. It is 2 if the
-case has an error or if a calculation failed.
+The exit status is 0 if the design converged and reaches the target. It is 3 if the design does not. With
+`flight.resolve`, the status is also 3 if the second solve does not reach the target. It is 2 if the case has an error
+or if a calculation failed.
 
 ### Terms
 

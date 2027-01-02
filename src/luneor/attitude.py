@@ -681,6 +681,7 @@ def joint(
     device: str = "cpu",
     first: Callable[[PointSolve, int], None] | None = None,
     days: np.ndarray | None = None,
+    max_iterations: int = 200,
 ):
     """Solve the transfer and the attitude together.
 
@@ -698,6 +699,7 @@ def joint(
         first: A function that luneor calls during the first guess, each time that the attitude at
             one point is complete. Its arguments are the `PointSolve` and the number of points.
         days: The time of each point from the start [days], for the records that `first` receives.
+        max_iterations: The maximum number of iterations.
 
     Returns:
         The `AttitudeTransfer` of lunorbit, and the attitude at the points.
@@ -715,6 +717,7 @@ def joint(
         limits=attitude.limits(),
         weight=attitude.power_weight,
         threads=threads,
+        max_iterations=max_iterations,
         max_seconds=max_seconds,
         progress=progress,
         sun_at_epoch=True,
